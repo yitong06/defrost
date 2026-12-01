@@ -1,0 +1,89 @@
+/**
+ * Shared types and constants for the DeFrost movement engine.
+ * Framework-independent: no React or Firebase imports.
+ */
+
+// Body landmarks -----------------------------------------------------------
+
+export interface Landmark {
+  /** Normalised image coordinate [0,1]. */
+  x: number;
+  y: number;
+  z: number;
+  /** Visibility/confidence score [0,1]. */
+  visibility: number;
+}
+
+export type ShoulderSide = 'left' | 'right';
+
+/** MediaPipe Pose Landmarker indices used by DeFrost. */
+export const POSE_LANDMARKS = {
+  leftShoulder: 11,
+  rightShoulder: 12,
+  leftElbow: 13,
+  rightElbow: 14,
+  leftHip: 23,
+  rightHip: 24,
+} as const;
+
+/** Landmarks required for a reliable shoulder angle on the given side. */
+export function requiredLandmarksFor(side: ShoulderSide): number[] {
+  return side === 'left'
+    ? [POSE_LANDMARKS.leftShoulder, POSE_LANDMARKS.leftElbow, POSE_LANDMARKS.leftHip]
+    : [POSE_LANDMARKS.rightShoulder, POSE_LANDMARKS.rightElbow, POSE_LANDMARKS.rightHip];
+}
+
+// Tracking quality ---------------------------------------------------------
+
+export type TrackingStatus =
+  | 'ok'
+  | 'no-person'
+  | 'landmarks-not-visible'
+  | 'camera-error'
+  | 'paused'
+  | 'stopped';
+
+export interface TrackingQuality {
+  status: TrackingStatus;
+  /** All required landmarks at or above the visibility threshold. */
+  visibleLandmarks: boolean;
+  /** Patient-facing wording; final strings agreed with Member 2. */
+  userMessage?: string;
+}
+
+// Angle measurement --------------------------------------------------------
+
+export interface AngleMeasurement {
+  /** Estimated shoulder angle in degrees, or null when tracking insufficient. */
+  valueDeg: number | null;
+  /** Always labelled an estimate — never presented as clinically validated. */
+  isEstimate: true;
+  timestamp: number;
+}
+
+// Session observation (contract with Member 3) ------------------------------
+
+export type SessionStatus = 'idle' | 'running' | 'paused' | 'stopped';
+
+export interface MovementObservation {
+  sessionId: string;
+  patientId: string;
+  status: SessionStatus;
+  angle: AngleMeasurement | null;
+  tracking: TrackingQuality;
+  targetAtSession: number;
+  timestamp: number;
+}
+
+/** Configuration thresholds; keep values configurable, not magic numbers. */
+export interface TrackingConfig {
+  /** Minimum visibility score [0,1] for a landmark to count as visible. */
+  visibilityThreshold: number;
+  /** Number of consecutive frames over which to smooth the angle. */
+  smoothingWindow: number;
+}
+
+export const DEFAULT_TRACKING_CONFIG: TrackingConfig = {
+  visibilityThreshold: 0.5,
+  smoothingWindow: 5,
+};
