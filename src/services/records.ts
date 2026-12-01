@@ -1,12 +1,14 @@
 // Member 3 (Yonghee) — Firestore data layer.
-// Persists movement references, session observations and pain/activity diary
-// entries. Every record is scoped to the signed-in patient's uid and written
-// to subcollections under users/{uid}, so security rules are simple.
+// Persists the movement reference and per-session summaries plus pain/activity
+// diary entries. Every record is scoped to the signed-in patient's uid and
+// written to subcollections under users/{uid}, so security rules are simple.
 //
 // Shapes follow docs/movement-engine.md (Member 1's contract):
-// - ReferencePose and MovementObservation fields are kept as-is.
 // - baselineAngle, prescribedTargetDeg and measured angles stay separate fields.
-// - prescribedTargetDeg is NEVER changed by this module — only stored/loaded.
+// - prescribedTargetDeg is HUMAN-ENTERED (from professional instruction, keyed
+//   in by the patient) — never derived from performance data by this module.
+// - Movement observations are aggregated locally by Member 1's engine during a
+//   session; only ONE summary document is written when the session ends.
 import {
   collection,
   doc,
@@ -30,19 +32,23 @@ export interface ReferencePoseRecord {
   shoulderSide: ShoulderSide;
   landmarks: Landmark[]; // torso-relative, normalised — no images
   baselineAngle: number; // patient's initial recorded ability
-  prescribedTargetDeg: number; // set only on professional instruction
+  prescribedTargetDeg: number; // HUMAN-ENTERED on professional instruction
   reportedApproval: { approved: boolean; note?: string };
   recordedAt: number; // epoch ms (from the engine contract)
 }
 
-export interface MovementObservationRecord {
+/** Aggregated once per session — computed locally by the movement engine. */
+export interface SessionSummaryRecord {
   sessionId: string;
-  status: 'idle' | 'running' | 'paused' | 'stopped';
-  angleDeg: number | null; // measured current angle, null when tracking lost
-  baselineAngle: number;
-  prescribedTargetDeg: number; // snapshot of the target used this session
-  visibilityScore: number; // tracking quality [0,1]
-  timestamp: number; // epoch ms
+  shoulderSide: ShoulderSide;
+  maxMeasuredAngleDeg: number | null; // best reach this session
+  baselineAngle: number; // snapshot at session time
+  prescribedTargetDeg: number; // snapshot of the human-entered target
+  pauseCount: number; // how often tracking paused
+  wasStoppedEarly: boolean; // stop condition / concerning pain reported
+  startedAt: number; // epoch ms
+  endedAt: number; // epoch ms
+  durationSec: number;
 }
 
 export interface PainDiaryEntry {
@@ -58,46 +64,20 @@ function requireUid(): string {
   return uid;
 }
 
-function userDoc(uid: string) {
-  return doc(db, 'users', uid);
-}
-
 // ---------------------------------------------------------------------------
-// Reference pose — ONE active reference per patient, replaceable.
-// stored at users/{uid}/reference/current; the replaced copy is archived so
-// the old reference is kept until (and after) it is replaced.
+// Reference pose — ONE active reference per patient, simple overwrite.
+// stored at users/{uid}/reference/current. Historical session documents keep
+// their own baseline/target snapshots, so no archive is needed for the MVP.
 // ---------------------------------------------------------------------------
 
-/** Creates the patient's active reference the first time. */
-export async function createReferencePose(
+/** Creates or replaces the patient's active reference. Called only after the
+ * patient confirms (re-)recording. prescribedTargetDeg must come from
+ * professional instruction entered by a human — this module never derives it. */
+export async function saveReferencePose(
   pose: ReferencePoseRecord,
 ): Promise<void> {
   const uid = requireUid();
-  await setDoc(doc(userDoc(uid), 'reference', 'current'), {
-    ...pose,
-    serverCreatedAt: serverTimestamp(),
-  });
-}
-
-/**
- * Replaces the active reference: archives the old one (with endTimestamp)
- * and writes the new one. Called only after the patient confirms re-recording.
- * prescribedTargetDeg on the NEW reference comes from the new recording —
- * this module never modifies or derives it.
- */
-export async function replaceReferencePose(
-  pose: ReferencePoseRecord,
-): Promise<void> {
-  const uid = requireUid();
-  const currentRef = doc(userDoc(uid), 'reference', 'current');
-  const snapshot = await getDoc(currentRef);
-  if (snapshot.exists()) {
-    await setDoc(
-      doc(userDoc(uid), 'referenceArchive', snapshot.data().recordedAt.toString()),
-      { ...snapshot.data(), endTimestamp: Date.now() },
-    );
-  }
-  await setDoc(currentRef, {
+  await setDoc(doc(db, 'users', uid, 'reference', 'current'), {
     ...pose,
     serverCreatedAt: serverTimestamp(),
   });
@@ -106,39 +86,40 @@ export async function replaceReferencePose(
 /** Loads the patient's active reference, or null if none recorded yet. */
 export async function getActiveReference(): Promise<ReferencePoseRecord | null> {
   const uid = requireUid();
-  const snapshot = await getDoc(doc(userDoc(uid), 'reference', 'current'));
+  const snapshot = await getDoc(doc(db, 'users', uid, 'reference', 'current'));
   return snapshot.exists() ? (snapshot.data() as ReferencePoseRecord) : null;
 }
 
 // ---------------------------------------------------------------------------
-// Session observations — one document per session tick, timestamped.
-// History is queryable by server timestamp for trends.
+// Session summaries — ONE document per completed session, timestamped.
 // ---------------------------------------------------------------------------
 
-export async function saveSessionObservation(
-  observation: MovementObservationRecord,
+export async function saveSessionSummary(
+  summary: SessionSummaryRecord,
 ): Promise<string> {
   const uid = requireUid();
-  const ref = await addDoc(collection(userDoc(uid), 'sessions'), {
-    ...observation,
+  const ref = await addDoc(collection(db, 'users', uid, 'sessions'), {
+    ...summary,
     serverTimestamp: serverTimestamp(),
   });
   return ref.id;
 }
 
-/** Newest-first observations, up to maxCount — for the dashboard and passport. */
+/** Newest-first session summaries, up to maxCount — dashboard and passport. */
 export async function getSessionHistory(
-  maxCount = 200,
-): Promise<(MovementObservationRecord & { serverTimestamp: Timestamp | null })[]> {
+  maxCount = 100,
+): Promise<(SessionSummaryRecord & { serverTimestamp: Timestamp | null })[]> {
   const uid = requireUid();
   const snapshot = await getDocs(
     query(
-      collection(userDoc(uid), 'sessions'),
+      collection(db, 'users', uid, 'sessions'),
       orderBy('serverTimestamp', 'desc'),
       limit(maxCount),
     ),
   );
-  return snapshot.docs.map((d) => d.data() as MovementObservationRecord & { serverTimestamp: Timestamp | null });
+  return snapshot.docs.map(
+    (d) => d.data() as SessionSummaryRecord & { serverTimestamp: Timestamp | null },
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -147,7 +128,7 @@ export async function getSessionHistory(
 
 export async function savePainDiaryEntry(entry: PainDiaryEntry): Promise<string> {
   const uid = requireUid();
-  const ref = await addDoc(collection(userDoc(uid), 'painDiary'), {
+  const ref = await addDoc(collection(db, 'users', uid, 'painDiary'), {
     ...entry,
     serverTimestamp: serverTimestamp(),
   });
@@ -160,10 +141,12 @@ export async function getPainDiaryHistory(
   const uid = requireUid();
   const snapshot = await getDocs(
     query(
-      collection(userDoc(uid), 'painDiary'),
+      collection(db, 'users', uid, 'painDiary'),
       orderBy('serverTimestamp', 'desc'),
       limit(maxCount),
     ),
   );
-  return snapshot.docs.map((d) => d.data() as PainDiaryEntry & { serverTimestamp: Timestamp | null });
+  return snapshot.docs.map(
+    (d) => d.data() as PainDiaryEntry & { serverTimestamp: Timestamp | null },
+  );
 }

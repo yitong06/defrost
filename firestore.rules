@@ -1,0 +1,80 @@
+rules_version = '2';
+
+// Member 3 (Yonghee) — DeFrost Firestore security rules.
+// Patients access ONLY their own subcollections under users/{uid}.
+// No public reads, no unauthenticated access, no other collections exist.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwnPatientData() {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isNumber(v) {
+      return v is number;
+    }
+
+    function isPainScore(v) {
+      return (v == null || (isNumber(v) && v >= 0 && v <= 10));
+    }
+
+    match /users/{userId} {
+      allow read, write: if false; // container doc itself unused
+
+      // Active movement reference — replaceable single document.
+      match /reference/{docId} {
+        allow read: if isOwnPatientData();
+        allow create, update: if isOwnPatientData()
+          && request.resource.data.landmarks is list
+          && request.resource.data.landmarks.size() > 0
+          && request.resource.data.baselineAngle is number
+          && request.resource.data.baselineAngle >= 0
+          && request.resource.data.baselineAngle <= 360
+          && request.resource.data.prescribedTargetDeg is number
+          && request.resource.data.prescribedTargetDeg >= 0
+          && request.resource.data.prescribedTargetDeg <= 360
+          && request.resource.data.recordedAt is number;
+      }
+
+      // One aggregated summary per completed session.
+      match /sessions/{sessionId} {
+        allow read: if isOwnPatientData();
+        allow create: if isOwnPatientData()
+          && request.resource.data.sessionId is string
+          && (request.resource.data.maxMeasuredAngleDeg == null
+              || (request.resource.data.maxMeasuredAngleDeg is number
+                  && request.resource.data.maxMeasuredAngleDeg >= 0
+                  && request.resource.data.maxMeasuredAngleDeg <= 360))
+          && request.resource.data.baselineAngle is number
+          && request.resource.data.prescribedTargetDeg is number
+          && request.resource.data.pauseCount is number
+          && request.resource.data.pauseCount >= 0
+          && request.resource.data.wasStoppedEarly is bool
+          && request.resource.data.startedAt is number
+          && request.resource.data.endedAt is number
+          && request.resource.data.durationSec is number
+          && request.resource.data.durationSec >= 0;
+        allow update, delete: if false; // session history is append-only
+      }
+
+      // Pain diary + daily activity check-ins.
+      match /painDiary/{entryId} {
+        allow read: if isOwnPatientData();
+        allow create: if isOwnPatientData()
+          && isPainScore(request.resource.data.painBefore)
+          && isPainScore(request.resource.data.painAfter)
+          && request.resource.data.activities is map;
+        allow update, delete: if false; // diary history is append-only
+      }
+    }
+
+    // Everything else: denied.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
