@@ -152,8 +152,11 @@ export function summariseConsistency(
     d.setDate(d.getDate() - i);
     if (days.has(dayOf(d.getTime()))) {
       currentStreakDays++;
-    } else if (i > 0 || !days.has(dayOf(today.getTime()))) {
-      break; // today missing is fine (checked again as yesterday), anything else stops
+    } else if (i === 0) {
+      // Today missing is fine — the streak can still anchor on yesterday.
+      continue;
+    } else {
+      break; // neither today (nor yesterday as of i=1) has a session
     }
     if (i > 3650) break; // safety bound
   }
