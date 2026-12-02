@@ -1,10 +1,47 @@
+import { useState } from 'react';
+import { PageLayout } from './components/PageLayout';
+import type { RouteName } from './components/Sidebar';
+import { DataApiProvider } from './DataApiContext';
+import { Home } from './screens/Home';
+import { PainCheckIn } from './screens/PainCheckIn';
+import { Pause } from './screens/Pause';
+import { CameraPlaceholder } from './screens/CameraPlaceholder';
+import { PainDiary } from './screens/PainDiary';
+import { ComingSoon } from './screens/ComingSoon';
+
 export default function App() {
+  const [route, setRoute] = useState<RouteName>('home');
+  const [comingSoonTitle, setComingSoonTitle] = useState('');
+
+  function navigate(next: RouteName) {
+    if (next === 'my-progress' || next === 'share-with-physio') {
+      setComingSoonTitle(next === 'my-progress' ? 'My progress' : 'Share with physio');
+      setRoute('coming-soon');
+      return;
+    }
+    setRoute(next);
+  }
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-100">
-      <div className="text-center">
-        <h1 className="text-4xl font-bold text-sky-700">DeFrost</h1>
-        <p className="mt-2 text-slate-500">Unfreeze your potential.</p>
-      </div>
-    </div>
+    <DataApiProvider>
+      <PageLayout route={route} onNavigate={navigate}>
+        {route === 'home' && <Home onNavigate={navigate} />}
+        {route === 'start-session' && (
+          <PainCheckIn
+            onBack={() => setRoute('home')}
+            onStopCondition={() => setRoute('pause')}
+            onContinue={() => setRoute('camera-placeholder')}
+          />
+        )}
+        {route === 'pause' && <Pause onBackToHome={() => setRoute('home')} />}
+        {route === 'camera-placeholder' && (
+          <CameraPlaceholder onBack={() => setRoute('home')} />
+        )}
+        {route === 'pain-diary' && <PainDiary />}
+        {route === 'coming-soon' && (
+          <ComingSoon title={comingSoonTitle} onBack={() => setRoute('home')} />
+        )}
+      </PageLayout>
+    </DataApiProvider>
   );
 }
