@@ -88,7 +88,14 @@ export async function openCamera(
   try {
     await video.play();
   } catch (playError) {
-    // The stream exists but cannot be played (e.g. interrupted load):
+    const name = (playError as DOMException)?.name;
+    if (name === 'AbortError') {
+      // The load was interrupted — typically teardown() stopping the
+      // tracks while play() was still pending. Cleanup already ran; not
+      // an error worth surfacing.
+      return new CameraStream(stream);
+    }
+    // The stream exists but cannot be played (e.g. NotAllowedError):
     // stop the tracks immediately so no camera stays active without a
     // usable stream handle.
     for (const track of stream.getTracks()) track.stop();

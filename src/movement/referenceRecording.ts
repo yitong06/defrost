@@ -20,9 +20,6 @@ import {
   extractLandmarkTriple,
 } from './shoulderAngle';
 import {
-  AngleSmoother,
-} from './shoulderAngle';
-import {
   DEFAULT_TRACKING_CONFIG,
   Landmark,
   ReferencePoseRecord,
@@ -68,6 +65,9 @@ export function validateReference(
   if (!reference) return false;
   const { landmarks } = reference;
   if (!Array.isArray(landmarks) || landmarks.length < 25) return false;
+  if (reference.shoulderSide !== 'left' && reference.shoulderSide !== 'right') {
+    return false;
+  }
   if (!Number.isFinite(reference.videoWidth) || reference.videoWidth <= 0) {
     return false;
   }
@@ -206,30 +206,21 @@ export function withApproval(
 }
 
 /**
- * Re-record flow: attempt a new capture; on success return the new
- * reference, on ANY failure return the existing reference untouched.
- * This makes "preserve the existing reference if the new capture fails"
- * explicit and testable. (The existing reference itself is never mutated
- * or returned by this function — the caller only replaces its stored
- * reference when the result is `ok`.)
+ * Re-record flow: attempt a new capture for a patient who already has a
+ * reference. On success return the new reference; on ANY failure the
+ * result is `ok: false` and the CALLER keeps its existing reference
+ * untouched — nothing in this module reads, mutates or returns the
+ * existing reference, which is what makes "preserve on failure" a
+ * structural guarantee. Swap the stored reference only when `ok === true`.
  */
 export function reRecordReference(
-  _existing: ReferencePoseRecord | null,
   landmarks: Landmark[] | null,
   timestamp: number,
   videoWidth: number,
   videoHeight: number,
   options: ReferenceCaptureOptions,
 ): ReferenceCaptureResult {
-  const attempt = captureReference(
-    landmarks,
-    timestamp,
-    videoWidth,
-    videoHeight,
-    options,
-  );
-  if (!attempt.ok) return attempt; // existing reference stays in place
-  return attempt;
+  return captureReference(landmarks, timestamp, videoWidth, videoHeight, options);
 }
 
 /** Serialise a reference to a plain JSON string for storage/handoff. */
@@ -247,6 +238,3 @@ export function parseReference(json: string): ReferencePoseRecord | null {
     return null;
   }
 }
-
-// AngleSmoother is re-exported for callers smoothing baseline readings.
-export { AngleSmoother };

@@ -151,9 +151,7 @@ describe('captureReference — rejections', () => {
 
 describe('reRecordReference — preservation on failure', () => {
   it('returns a new valid reference on success', () => {
-    const existing = makeReference();
     const result = reRecordReference(
-      existing,
       armHorizontalPose('left', 'left'),
       1700009999999,
       W,
@@ -167,9 +165,9 @@ describe('reRecordReference — preservation on failure', () => {
 
   it('a failed re-record leaves the existing reference in place', () => {
     const existing = makeReference();
-    // Tracking lost during the re-record attempt.
+    // Tracking lost during the re-record attempt: ok=false and the caller
+    // keeps `existing` untouched.
     const result = reRecordReference(
-      existing,
       null,
       1700009999999,
       W,
@@ -187,8 +185,8 @@ describe('reRecordReference — preservation on failure', () => {
   it('the existing reference object is never mutated by a re-record', () => {
     const existing = makeReference();
     const before = JSON.stringify(existing);
-    reRecordReference(existing, armDownPose('left'), 2000, W, H, CAPTURE_OPTIONS);
-    reRecordReference(existing, null, 3000, W, H, CAPTURE_OPTIONS);
+    reRecordReference(armDownPose('left'), 2000, W, H, CAPTURE_OPTIONS);
+    reRecordReference(null, 3000, W, H, CAPTURE_OPTIONS);
     expect(JSON.stringify(existing)).toBe(before);
   });
 });
@@ -241,6 +239,22 @@ describe('validateReference / serialisation round-trip', () => {
         }),
       ),
     ).toBe(false);
+  });
+
+  it('regression (L-1): invalid shoulderSide values are rejected', () => {
+    expect(
+      validateReference(makeReference({ shoulderSide: 'up' as never })),
+    ).toBe(false);
+    expect(
+      validateReference(makeReference({ shoulderSide: undefined as never })),
+    ).toBe(false);
+    expect(validateReference(makeReference({ shoulderSide: 'left' }))).toBe(true);
+    expect(validateReference(makeReference({ shoulderSide: 'right' }))).toBe(true);
+  });
+
+  it('regression (L-1): parseReference rejects a corrupted shoulderSide', () => {
+    const json = JSON.stringify({ ...makeReference(), shoulderSide: 'sideways' });
+    expect(parseReference(json)).toBeNull();
   });
 
   it('serialises to JSON and parses back losslessly', () => {

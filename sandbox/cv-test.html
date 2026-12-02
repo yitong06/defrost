@@ -33,8 +33,19 @@
     .side-toggle label { flex: 1; text-align: center; padding: 10px; background: #222; cursor: pointer; }
     .side-toggle input { display: none; }
     .side-toggle label.selected { background: #0d47a1; }
-    #videoWrap { position: relative; width: 100%; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 3/4; }
-    #video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+    /* Aspect ratio is set from video metadata at runtime (see
+       resizeCanvas): the box always matches the camera's native aspect,
+       so no cropping or stretching and the overlay lines up exactly. */
+    #videoWrap {
+      position: relative;
+      width: 100%;
+      max-width: 640px;
+      background: #000;
+      border-radius: 12px;
+      overflow: hidden;
+      aspect-ratio: 3/4; /* fallback until metadata arrives */
+    }
+    #video { width: 100%; height: 100%; object-fit: fill; transform: scaleX(-1); }
     #canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
     .readout { margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .card {
@@ -197,6 +208,7 @@
     const startBtn = document.getElementById('startBtn');
     const stopBtn = document.getElementById('stopBtn');
     const video = document.getElementById('video');
+    const videoWrap = document.getElementById('videoWrap');
     const canvas = document.getElementById('canvas');
     const ctx = canvas.getContext('2d');
     const angleValue = document.getElementById('angleValue');
@@ -472,15 +484,27 @@
       setStatus('Stopped', 'ok');
     });
 
+    // Match the display box to the camera's native aspect ratio and the
+    // canvas backing store to (display size × devicePixelRatio). Called
+    // on video metadata load, on window resize and on orientation change
+    // (resize fires for both), so the overlay always lines up.
     function resizeCanvas() {
-      // Match canvas backing store to the displayed video box so the
-      // overlay lines up with the mirrored preview.
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        videoWrap.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+      }
       const rect = canvas.getBoundingClientRect();
-      canvas.width = Math.round(rect.width * devicePixelRatio);
-      canvas.height = Math.round(rect.height * devicePixelRatio);
+      canvas.width = Math.round(rect.width * (devicePixelRatio || 1));
+      canvas.height = Math.round(rect.height * (devicePixelRatio || 1));
     }
+    video.addEventListener('loadedmetadata', resizeCanvas);
     window.addEventListener('resize', () => {
       if (camera) resizeCanvas();
+    });
+    window.addEventListener('orientationchange', () => {
+      // Give the browser a moment to apply the new layout metrics.
+      setTimeout(() => {
+        if (camera) resizeCanvas();
+      }, 250);
     });
 
     function updateFps() {
