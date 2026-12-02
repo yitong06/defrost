@@ -12,6 +12,7 @@ export {
   DEFAULT_TRACKING_CONFIG,
   POSE_LANDMARKS,
   requiredLandmarksFor,
+  landmarkVisibilityScore,
 } from './types';
 export { CameraStream, openCamera, CameraError } from './camera';
 export { PoseDetectionEngine, DEFAULT_POSE_CONFIG } from './poseDetection';
@@ -22,7 +23,6 @@ export {
   AngleSmoother,
   measureShoulderAngle,
 } from './shoulderAngle';
-export type { LandmarkTriple } from './shoulderAngle';
 export { checkLandmarkVisibility, isTrackingUsable } from './landmarkVisibility';
 export type { VisibilityResult } from './landmarkVisibility';
 export { drawSkeleton, toCanvasPoint } from './skeletonRenderer';

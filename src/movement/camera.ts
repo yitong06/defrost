@@ -85,6 +85,18 @@ export async function openCamera(
   }
 
   video.srcObject = stream;
-  await video.play();
+  try {
+    await video.play();
+  } catch (playError) {
+    // The stream exists but cannot be played (e.g. interrupted load):
+    // stop the tracks immediately so no camera stays active without a
+    // usable stream handle.
+    for (const track of stream.getTracks()) track.stop();
+    video.srcObject = null;
+    throw new CameraError(
+      'unknown',
+      `Camera stream could not be started: ${(playError as Error)?.message ?? playError}`,
+    );
+  }
   return new CameraStream(stream);
 }
