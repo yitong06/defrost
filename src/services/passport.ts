@@ -7,7 +7,6 @@
 //   treatment-effectiveness claims.
 // - Baseline, prescribed target and measured angles stay separate values.
 // - No personal identifiers; the physiotherapist knows who the patient is.
-import type { Timestamp } from 'firebase/firestore';
 import type { SessionSummaryRecord, PainDiaryEntry } from './records';
 import type { WithServerTime } from './analytics';
 import {
