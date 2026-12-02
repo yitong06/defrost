@@ -68,7 +68,10 @@ describe('buildDailyAngleTrend', () => {
       session({ serverMs: dayMs(1), maxMeasuredAngleDeg: 95 }),
     ]);
     expect(trend).toHaveLength(1);
-    expect(trend[0]).toMatchObject({ day: '2026-12-03', maxMeasuredAngleDeg: 95 });
+    const first = trend[0];
+    expect(first).toBeDefined();
+    expect(first?.day).toBe('2026-12-03');
+    expect(first?.maxMeasuredAngleDeg).toBe(95);
   });
 
   it('keeps the best (max) angle per day from multiple sessions', () => {
@@ -78,9 +81,11 @@ describe('buildDailyAngleTrend', () => {
       session({ serverMs: dayMs(0, 12), maxMeasuredAngleDeg: 85 }),
     ]);
     expect(trend).toHaveLength(1);
-    expect(trend[0].maxMeasuredAngleDeg).toBe(92);
+    const best = trend[0];
+    expect(best).toBeDefined();
+    expect(best?.maxMeasuredAngleDeg).toBe(92);
     // target snapshot comes from the best session
-    expect(trend[0].prescribedTargetDeg).toBe(120);
+    expect(best?.prescribedTargetDeg).toBe(120);
   });
 
   it('sorts multiple days chronologically regardless of input order', () => {
@@ -98,8 +103,12 @@ describe('buildDailyAngleTrend', () => {
       session({ serverMs: dayMs(0), maxMeasuredAngleDeg: 82, prescribedTargetDeg: 110 }),
       session({ serverMs: dayMs(1), maxMeasuredAngleDeg: 90, prescribedTargetDeg: 130 }),
     ]);
-    expect(trend[0].prescribedTargetDeg).toBe(110);
-    expect(trend[1].prescribedTargetDeg).toBe(130);
+    const first = trend[0];
+    const second = trend[1];
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    expect(first?.prescribedTargetDeg).toBe(110);
+    expect(second?.prescribedTargetDeg).toBe(130);
   });
 });
 

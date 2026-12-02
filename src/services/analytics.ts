@@ -79,8 +79,13 @@ export function summariseAngleTrend(
   if (trend.length === 0) {
     return { firstDay: null, latestDay: null, observedChangeDeg: null };
   }
-  const firstDay = trend[0];
-  const latestDay = trend[trend.length - 1];
+  const first = trend[0];
+  const last = trend[trend.length - 1];
+  if (!first || !last) {
+    return { firstDay: null, latestDay: null, observedChangeDeg: null };
+  }
+  const firstDay: DailyAnglePoint = first;
+  const latestDay: DailyAnglePoint = last;
   return {
     firstDay,
     latestDay,
