@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "DeFrost — AI-powered personalised frozen shoulder rehabilitation companion",
+  "description": "DeFrost \u2014 AI-powered personalised frozen shoulder rehabilitation companion",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -16,7 +16,8 @@
     "lucide-react": "^1.86.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "recharts": "^3.11.3"
+    "recharts": "^3.11.3",
+    "firebase": "^11.10.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",

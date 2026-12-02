@@ -3,12 +3,17 @@
 // diary entries. Every record is scoped to the signed-in patient's uid and
 // written to subcollections under users/{uid}, so security rules are simple.
 //
-// Shapes follow docs/movement-engine.md (Member 1's contract):
+// Shapes come from src/movement/types.ts (Member 1's shared contract) and
+// src/types/ui.ts (Member 2's DataApi contract).
 // - baselineAngle, prescribedTargetDeg and measured angles stay separate fields.
-// - prescribedTargetDeg is HUMAN-ENTERED (from professional instruction, keyed
-//   in by the patient) — never derived from performance data by this module.
-// - Movement observations are aggregated locally by Member 1's engine during a
-//   session; only ONE summary document is written when the session ends.
+// - prescribedTargetDeg is HUMAN-ENTERED (professional instruction, keyed in by
+//   the patient) — never derived from performance data by this module.
+// - Landmarks are stored RAW (MediaPipe normalised coordinates) together with
+//   the capture-time video dimensions; torso-relative normalisation is computed
+//   at render time by ghostOverlay.ts, never pre-applied before storage.
+// - Session observations are aggregated locally by Member 1's SessionAggregator;
+//   only ONE summary is written when the session ends, and empty sessions
+//   (summarise() === null) are never persisted.
 import {
   collection,
   doc,
@@ -23,39 +28,22 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { db, auth } from './firebase';
+import type { ReferencePoseRecord } from '../movement/types';
 
-// Reuse Member 1's types when the shared structure lands; these local mirrors
-// keep the module compilable standalone and match the documented contract.
-import type { Landmark, ShoulderSide } from '../movement/types';
-
-export interface ReferencePoseRecord {
-  shoulderSide: ShoulderSide;
-  landmarks: Landmark[]; // torso-relative, normalised — no images
-  baselineAngle: number; // patient's initial recorded ability
-  prescribedTargetDeg: number; // HUMAN-ENTERED on professional instruction
-  reportedApproval: { approved: boolean; note?: string };
-  recordedAt: number; // epoch ms (from the engine contract)
-}
-
-/** Aggregated once per session — computed locally by the movement engine. */
+/** Aggregated once per session by SessionAggregator.summarise(), plus the
+ * baseline snapshot the caller adds from the active reference. */
 export interface SessionSummaryRecord {
   sessionId: string;
-  shoulderSide: ShoulderSide;
-  maxMeasuredAngleDeg: number | null; // best reach this session
-  baselineAngle: number; // snapshot at session time
+  shoulderSide: 'left' | 'right';
+  maxMeasuredAngleDeg: number | null; // best valid reach; null if tracking never succeeded
+  baselineAngle: number; // snapshot at session time (from the active reference)
   prescribedTargetDeg: number; // snapshot of the human-entered target
-  pauseCount: number; // how often tracking paused
+  pauseCount: number; // running→paused transitions (engine's authoritative count)
   wasStoppedEarly: boolean; // stop condition / concerning pain reported
   startedAt: number; // epoch ms
   endedAt: number; // epoch ms
   durationSec: number;
-}
-
-export interface PainDiaryEntry {
-  painBefore: number | null; // 0–10 self-report
-  painAfter: number | null;
-  activities: Record<string, boolean>; // e.g. { combingHair: true, dressing: false }
-  note?: string;
+  validFrameRatio: number | null; // valid frames / processed frames (quality signal)
 }
 
 function requireUid(): string {
@@ -92,6 +80,7 @@ export async function getActiveReference(): Promise<ReferencePoseRecord | null> 
 
 // ---------------------------------------------------------------------------
 // Session summaries — ONE document per completed session, timestamped.
+// Pass null-safe data only: do not call for empty sessions (no valid frames).
 // ---------------------------------------------------------------------------
 
 export async function saveSessionSummary(
@@ -149,4 +138,11 @@ export async function getPainDiaryHistory(
   return snapshot.docs.map(
     (d) => d.data() as PainDiaryEntry & { serverTimestamp: Timestamp | null },
   );
+}
+
+export interface PainDiaryEntry {
+  painBefore: number | null; // 0–10 self-report
+  painAfter: number | null;
+  activities: Record<string, boolean>; // e.g. { combingHair: true, dressing: false }
+  note?: string;
 }

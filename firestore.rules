@@ -31,6 +31,13 @@ service cloud.firestore {
         allow create, update: if isOwnPatientData()
           && request.resource.data.landmarks is list
           && request.resource.data.landmarks.size() > 0
+          && request.resource.data.videoWidth is number
+          && request.resource.data.videoWidth > 0
+          && request.resource.data.videoHeight is number
+          && request.resource.data.videoHeight > 0
+          && request.resource.data.referenceAngleDeg is number
+          && request.resource.data.referenceAngleDeg >= 0
+          && request.resource.data.referenceAngleDeg <= 360
           && request.resource.data.baselineAngle is number
           && request.resource.data.baselineAngle >= 0
           && request.resource.data.baselineAngle <= 360
@@ -57,7 +64,11 @@ service cloud.firestore {
           && request.resource.data.startedAt is number
           && request.resource.data.endedAt is number
           && request.resource.data.durationSec is number
-          && request.resource.data.durationSec >= 0;
+          && request.resource.data.durationSec >= 0
+          && (request.resource.data.validFrameRatio == null
+              || (request.resource.data.validFrameRatio is number
+                  && request.resource.data.validFrameRatio >= 0
+                  && request.resource.data.validFrameRatio <= 1));
         allow update, delete: if false; // session history is append-only
       }
 
