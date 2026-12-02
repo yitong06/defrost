@@ -52,9 +52,17 @@ function diary(
 }
 
 // Fixed "today" anchor: 2026-12-02 local. Build day ms at a fixed local time
-// (10:00) so day-of computations are unambiguous.
+// (10:00) via real date arithmetic so negative offsets and month boundaries
+// stay valid (the previous string-template version produced invalid dates
+// like "2026-12--3" for offsets < -2, poisoning every test with NaN keys).
 function dayMs(dayOffsetFromDec2: number, hour = 10): number {
-  return Date.parse(`2026-12-${2 + dayOffsetFromDec2}T${`${hour}`.padStart(2, '0')}:00:00`);
+  const d = new Date(2026, 11, 2, hour, 0, 0, 0); // month is 0-indexed: 11 = December
+  d.setDate(d.getDate() + dayOffsetFromDec2);
+  const ms = d.getTime();
+  if (Number.isNaN(ms)) {
+    throw new Error(`dayMs produced an invalid date for offset ${dayOffsetFromDec2}`);
+  }
+  return ms;
 }
 
 describe('buildDailyAngleTrend', () => {
@@ -235,5 +243,90 @@ describe('buildDailyPainTrend', () => {
       diary({ serverMs: dayMs(0, 8), painBefore: 6 }),
     ]);
     expect(trend.find((p) => p.day === '2026-12-02')?.painBefore).toBe(4);
+  });
+});
+
+describe('invalid timestamp handling (regression)', () => {
+  // Regression for the "NaN-NaN-NaN" failure: a record with an invalid epoch
+  // ms must be skipped, never pooled under a corrupt day key that would
+  // poison sorting, streaks and chart points.
+  const NaN_MS = Number.NaN;
+  const corruptSession = (ms: number) => session({ serverMs: ms, sessionId: 'corrupt' });
+  const corruptDiary = (ms: number) => diary({ serverMs: ms, painBefore: 7 });
+
+  it('angle trend skips sessions with NaN timestamps', () => {
+    const trend = buildDailyAngleTrend([
+      corruptSession(NaN_MS),
+      session({ serverMs: dayMs(0), maxMeasuredAngleDeg: 88 }),
+    ]);
+    expect(trend).toHaveLength(1);
+    expect(trend[0]?.day).toBe('2026-12-02');
+  });
+
+  it('angle trend with ONLY corrupt sessions yields an empty trend (no NaN days)', () => {
+    expect(buildDailyAngleTrend([corruptSession(NaN_MS)])).toEqual([]);
+  });
+
+  it('consistency ignores corrupt timestamps instead of adding NaN days', () => {
+    const stats = summariseConsistency([
+      corruptSession(NaN_MS),
+      session({ serverMs: dayMs(0) }),
+    ]);
+    expect(stats.activeDays).toBe(1);
+    expect(stats.totalSessions).toBe(2); // total counts records; days stay clean
+    expect(stats.currentStreakDays).toBe(1);
+  });
+
+  it('consistency with only corrupt timestamps reports zero days', () => {
+    const stats = summariseConsistency([corruptSession(NaN_MS)]);
+    expect(stats.activeDays).toBe(0);
+    expect(stats.firstSessionDay).toBeNull();
+    expect(stats.lastSessionDay).toBeNull();
+  });
+
+  it('pain trend skips diary entries with NaN timestamps', () => {
+    const trend = buildDailyPainTrend([
+      corruptDiary(NaN_MS),
+      diary({ serverMs: dayMs(0), painBefore: 3 }),
+    ]);
+    expect(trend).toHaveLength(1);
+    expect(trend[0]?.painBefore).toBe(3);
+  });
+
+  it('pain trend with only corrupt entries yields an empty trend', () => {
+    expect(buildDailyPainTrend([corruptDiary(NaN_MS)])).toEqual([]);
+  });
+
+  it('timestamp missing entirely (null serverTimestamp, no timestamp field) is skipped', () => {
+    const noTime = session({ serverMs: NaN_MS });
+    const entry: WithServerTime<SessionSummaryRecord> = {
+      ...noTime,
+      serverTimestamp: null,
+    };
+    expect(buildDailyAngleTrend([entry])).toEqual([]);
+  });
+});
+
+describe('calendar month boundaries', () => {
+  // dayMs(-5) crosses from December into November — the fixture helper must
+  // produce real dates, and grouping must bucket them on the correct side.
+  it('negative offsets crossing the month boundary produce valid November days', () => {
+    const trend = buildDailyAngleTrend([
+      session({ serverMs: dayMs(-5), maxMeasuredAngleDeg: 75 }), // 2026-11-27
+      session({ serverMs: dayMs(0), maxMeasuredAngleDeg: 85 }), // 2026-12-02
+    ]);
+    expect(trend.map((p) => p.day)).toEqual(['2026-11-27', '2026-12-02']);
+    expect(summariseAngleTrend(trend).observedChangeDeg).toBe(10);
+  });
+
+  it('streak spanning a month boundary counts continuously', () => {
+    const stats = summariseConsistency([
+      session({ serverMs: dayMs(0) }),
+      session({ serverMs: dayMs(-1) }), // 2026-12-01
+      session({ serverMs: dayMs(-2) }), // 2026-11-30
+      session({ serverMs: dayMs(-3) }), // 2026-11-29
+    ]);
+    expect(stats.currentStreakDays).toBe(4);
+    expect(stats.firstSessionDay).toBe('2026-11-29');
   });
 });

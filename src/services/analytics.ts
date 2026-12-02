@@ -50,6 +50,20 @@ function serverMs(entry: { timestamp?: number; serverTimestamp: Timestamp | null
   return entry.serverTimestamp?.toMillis() ?? entry.timestamp ?? Date.now();
 }
 
+/**
+ * Grouping key for a record's timestamp. Returns null for invalid timestamps
+ * (NaN epoch ms or missing serverTimestamp + timestamp), so callers can skip
+ * them instead of silently pooling corrupt records under a "NaN-NaN-NaN" day.
+ */
+function dayKeyOf(
+  entry: { timestamp?: number; serverTimestamp: Timestamp | null },
+): string | null {
+  const ms = serverMs(entry);
+  if (!Number.isFinite(ms)) return null;
+  const day = dayOf(ms);
+  return day.includes('NaN') ? null : day;
+}
+
 // ---------------------------------------------------------------------------
 // Angle trend — one point per active day (the day's best valid reach).
 // ---------------------------------------------------------------------------
@@ -60,7 +74,8 @@ export function buildDailyAngleTrend(
   const bestByDay = new Map<string, DailyAnglePoint>();
   for (const s of sessions) {
     if (s.maxMeasuredAngleDeg === null) continue; // never invent values
-    const day = dayOf(serverMs(s));
+    const day = dayKeyOf(s);
+    if (day === null) continue; // invalid timestamp — never corrupt the trend
     const existing = bestByDay.get(day);
     if (!existing || s.maxMeasuredAngleDeg > existing.maxMeasuredAngleDeg) {
       bestByDay.set(day, {
@@ -105,7 +120,9 @@ export function summariseConsistency(
 ): ConsistencyStats {
   const days = new Set<string>();
   for (const s of sessions) {
-    days.add(dayOf(serverMs(s)));
+    const day = dayKeyOf(s);
+    if (day === null) continue;
+    days.add(day);
   }
   const sortedDays = [...days].sort();
 
@@ -145,7 +162,8 @@ export function buildDailyPainTrend(
   for (const e of entries) {
     if (e.painBefore === null) continue;
     const ms = serverMs(e);
-    const day = dayOf(ms);
+    const day = dayKeyOf(e);
+    if (day === null) continue; // invalid timestamp — never corrupt the trend
     const existing = lastByDay.get(day);
     if (!existing || ms > existing.ms) {
       lastByDay.set(day, { day, painBefore: e.painBefore, ms });
