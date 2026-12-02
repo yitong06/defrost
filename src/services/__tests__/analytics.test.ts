@@ -1,7 +1,7 @@
 // Member 3 (Yonghee) — unit tests for the analytics functions.
 // Synthetic data only; no Firebase. serverTimestamp is faked with plain
 // epoch-ms values cast through a minimal stub of Firestore's Timestamp.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   buildDailyAngleTrend,
   summariseAngleTrend,
@@ -10,6 +10,18 @@ import {
 } from '../analytics';
 import type { SessionSummaryRecord, PainDiaryEntry } from '../records';
 import type { WithServerTime } from '../analytics';
+
+// Deterministic test clock: fixtures are anchored around 2026-12-02, so the
+// streak tests freeze the system clock on that date regardless of when the
+// suite runs. beforeEach/afterEach cleanup restores the real clock.
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(dayMs(0));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 // Minimal stand-in for firebase/firestore Timestamp in test data.
 function ts(ms: number): { toMillis(): number } {
@@ -297,13 +309,32 @@ describe('invalid timestamp handling (regression)', () => {
     expect(buildDailyPainTrend([corruptDiary(NaN_MS)])).toEqual([]);
   });
 
-  it('timestamp missing entirely (null serverTimestamp, no timestamp field) is skipped', () => {
+  it('timestamp missing entirely (null serverTimestamp, no timestamp field) is skipped, never dated to today', () => {
     const noTime = session({ serverMs: NaN_MS });
     const entry: WithServerTime<SessionSummaryRecord> = {
       ...noTime,
       serverTimestamp: null,
+      timestamp: undefined,
     };
+    // Must be empty even though "today" (frozen clock) is a valid date —
+    // records without a valid timestamp are invalid, not current.
     expect(buildDailyAngleTrend([entry])).toEqual([]);
+    expect(summariseConsistency([entry])).toMatchObject({
+      activeDays: 0,
+      firstSessionDay: null,
+      lastSessionDay: null,
+    });
+  });
+
+  it('legitimate client-side timestamp fallback still applies when serverTimestamp is null', () => {
+    const entry: WithServerTime<SessionSummaryRecord> = {
+      ...session({ serverMs: dayMs(0), maxMeasuredAngleDeg: 84 }),
+      serverTimestamp: null,
+      timestamp: dayMs(0),
+    };
+    const trend = buildDailyAngleTrend([entry]);
+    expect(trend).toHaveLength(1);
+    expect(trend[0]?.maxMeasuredAngleDeg).toBe(84);
   });
 });
 

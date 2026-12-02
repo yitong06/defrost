@@ -46,17 +46,26 @@ function dayOf(ms: number): string {
   return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
-function serverMs(entry: { timestamp?: number; serverTimestamp: Timestamp | null }): number {
-  return entry.serverTimestamp?.toMillis() ?? entry.timestamp ?? Date.now();
+function serverMs(
+  entry: { serverTimestamp: Timestamp | null; startedAt?: number; timestamp?: number },
+): number {
+  // Fallbacks use only real fields captured at write time (client timestamp
+  // for diary entries, session start for session summaries). Deliberately NO
+  // Date.now() fallback: a record with no valid timestamp must be treated as
+  // invalid, not silently dated to the current day.
+  return (
+    entry.serverTimestamp?.toMillis() ?? entry.timestamp ?? entry.startedAt ?? Number.NaN
+  );
 }
 
 /**
  * Grouping key for a record's timestamp. Returns null for invalid timestamps
- * (NaN epoch ms or missing serverTimestamp + timestamp), so callers can skip
- * them instead of silently pooling corrupt records under a "NaN-NaN-NaN" day.
+ * (NaN epoch ms, or no serverTimestamp and no real client-side fallback), so
+ * callers can skip them instead of silently pooling corrupt records under a
+ * "NaN-NaN-NaN" day.
  */
 function dayKeyOf(
-  entry: { timestamp?: number; serverTimestamp: Timestamp | null },
+  entry: { timestamp?: number; startedAt?: number; serverTimestamp: Timestamp | null },
 ): string | null {
   const ms = serverMs(entry);
   if (!Number.isFinite(ms)) return null;
@@ -117,6 +126,7 @@ export function summariseAngleTrend(
 
 export function summariseConsistency(
   sessions: WithServerTime<SessionSummaryRecord>[],
+  today: Date = new Date(),
 ): ConsistencyStats {
   const days = new Set<string>();
   for (const s of sessions) {
@@ -127,8 +137,8 @@ export function summariseConsistency(
   const sortedDays = [...days].sort();
 
   // Streak counts backwards from today (or yesterday, so a morning-before-
-  // exercise check doesn't show a broken streak).
-  const today = new Date();
+  // exercise check doesn't show a broken streak). `today` is injectable so
+  // tests are deterministic regardless of the real clock.
   let currentStreakDays = 0;
   for (let i = 0; ; i++) {
     const d = new Date(today);
