@@ -40,6 +40,7 @@ export class MovementEngine {
   private readonly smoother: AngleSmoother;
   private status: SessionStatus = 'idle';
   private sessionId: string | null = null;
+  private pauseCounter = 0;
 
   constructor(options: MovementEngineOptions) {
     this.options = {
@@ -55,10 +56,17 @@ export class MovementEngine {
     this.sessionId = `session-${Date.now()}-${++sessionCounter}`;
     this.status = 'running';
     this.smoother.reset();
+    this.pauseCounter = 0;
   }
 
   pause(): void {
-    if (this.status === 'running') this.status = 'paused';
+    if (this.status === 'running') {
+      this.status = 'paused';
+      // Counted here (the state machine is the source of truth): paused
+      // frames produce no observations, so the count is surfaced on the
+      // next running observation via MovementObservation.pauseCount.
+      this.pauseCounter++;
+    }
   }
 
   resume(): void {
@@ -124,7 +132,13 @@ export class MovementEngine {
       angle,
       tracking: visibility.quality,
       targetAtSession: this.options.prescribedTargetDeg,
+      pauseCount: this.pauseCounter,
       timestamp,
     };
+  }
+
+  /** Cumulative pauses this session (running→paused transitions). */
+  get pauseCount(): number {
+    return this.pauseCounter;
   }
 }

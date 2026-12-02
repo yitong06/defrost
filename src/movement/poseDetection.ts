@@ -45,8 +45,9 @@ export const DEFAULT_POSE_CONFIG: PoseDetectionConfig = {
  */
 export class PoseDetectionEngine {
   private landmarker: PoseLandmarker | null = null;
-  private lastVideoTime = -1;
   private config: PoseDetectionConfig;
+  private initPromise: Promise<void> | null = null;
+  private generation = 0;
 
   constructor(config: Partial<PoseDetectionConfig> = {}) {
     this.config = { ...DEFAULT_POSE_CONFIG, ...config };
@@ -54,65 +55,101 @@ export class PoseDetectionEngine {
 
   /**
    * Download wasm runtime + model and create the landmarker.
-   * Falls back to the CPU delegate once if the GPU delegate fails;
-   * any failure closes the engine so no resources leak.
+   *
+   * Concurrency-safe: overlapping calls share ONE in-flight promise, so
+   * duplicate landmarker creation (and its GPU/wasm resources) cannot
+   * happen. Falls back to the CPU delegate once if the GPU delegate
+   * fails. A failed init clears the promise so the caller can retry.
    */
   async init(): Promise<void> {
     if (this.landmarker) return;
-    const fileset = await FilesetResolver.forVisionTasks(
-      this.config.wasmBasePath!,
-    );
+    if (this.initPromise) return this.initPromise;
 
-    const build = (delegate: 'GPU' | 'CPU') =>
-      PoseLandmarker.createFromOptions(fileset, {
-        baseOptions: {
-          modelAssetPath: this.config.modelAssetPath,
-          delegate,
-        },
-        runningMode: 'VIDEO',
-        numPoses: 1,
-        minPoseDetectionConfidence: DEFAULT_TRACKING_CONFIG.visibilityThreshold,
-      });
+    const myGeneration = this.generation;
+    this.initPromise = (async () => {
+      const fileset = await FilesetResolver.forVisionTasks(
+        this.config.wasmBasePath!,
+      );
+
+      const build = (delegate: 'GPU' | 'CPU') =>
+        PoseLandmarker.createFromOptions(fileset, {
+          baseOptions: {
+            modelAssetPath: this.config.modelAssetPath,
+            delegate,
+          },
+          runningMode: 'VIDEO',
+          numPoses: 1,
+          minPoseDetectionConfidence: DEFAULT_TRACKING_CONFIG.visibilityThreshold,
+        });
+
+      try {
+        this.landmarker = await build(this.config.delegate ?? 'GPU');
+      } catch (gpuError) {
+        if (this.config.delegate === 'GPU') {
+          try {
+            this.landmarker = await build('CPU');
+            this.fallbackUsed = true;
+          } catch (cpuError) {
+            this.close();
+            throw new Error(
+              `MediaPipe initialisation failed on both GPU and CPU delegates: ${
+                (cpuError as Error)?.message ?? String(cpuError)
+              } (GPU attempt: ${(gpuError as Error)?.message ?? String(gpuError)})`,
+            );
+          }
+        } else {
+          this.close();
+          throw gpuError;
+        }
+      }
+
+      // close() was called WHILE init was in flight: release everything
+      // this init created so a stopped session never keeps live resources.
+      if (myGeneration !== this.generation) {
+        this.close();
+        throw new Error('Pose detection was closed during initialisation.');
+      }
+    })();
 
     try {
-      this.landmarker = await build(this.config.delegate ?? 'GPU');
-    } catch (gpuError) {
-      if (this.config.delegate === 'GPU') {
-        try {
-          this.landmarker = await build('CPU');
-          this.fallbackUsed = true;
-        } catch (cpuError) {
-          this.close();
-          throw new Error(
-            `MediaPipe initialisation failed on both GPU and CPU delegates: ${
-              (cpuError as Error)?.message ?? String(cpuError)
-            } (GPU attempt: ${(gpuError as Error)?.message ?? String(gpuError)})`,
-          );
-        }
-      } else {
-        this.close();
-        throw gpuError;
-      }
+      await this.initPromise;
+    } finally {
+      // Clear on success AND failure: retrying after a failed init is
+      // allowed; a successful init short-circuits on the landmarker check.
+      this.initPromise = null;
     }
   }
 
   /**
    * Run pose detection on one video frame. Returns null when:
    * - the engine is not initialised,
-   * - the frame timestamp is not newer than the last processed frame
-   *   (MediaPipe requires strictly increasing timestamps), or
+   * - the frame identity (video frameId) is not newer than the last
+   *   processed frame — the caller (MovementLoop) tracks which camera
+   *   frame is new and passes its identity here; duplicate frames are
+   *   skipped rather than re-processed,
+   * - the internal timestamp clock would not strictly increase (MediaPipe
+   *   requires monotonically increasing timestamps), or
    * - MediaPipe raises an internal error (transient failures are skipped
    *   so the render loop keeps running).
+   *
+   * frameId: a caller-supplied video-frame identity, typically
+   * `video.currentTime`. Timestamp generation (performance.now-based) is
+   * kept separate from frame identity, so both constraints hold at once.
    */
-  detect(
-    video: HTMLVideoElement,
-    timestampMs: number,
-  ): PoseLandmarkerResult | null {
+  detect(video: HTMLVideoElement, frameId: number): PoseLandmarkerResult | null {
     if (!this.landmarker) return null;
-    if (timestampMs <= this.lastVideoTime) return null;
-    this.lastVideoTime = timestampMs;
+    if (frameId <= this.lastFrameId) return null;
+
+    // Strictly increasing MediaPipe clock: performance.now() always
+    // advances between calls; bump past the last timestamp if the clock
+    // regressed (e.g. long suspension).
+    const now = performance.now();
+    const timestamp = now > this.lastTimestamp ? now : this.lastTimestamp + 1;
+
+    this.lastFrameId = frameId;
+    this.lastTimestamp = timestamp;
     try {
-      return this.landmarker.detectForVideo(video, timestampMs);
+      return this.landmarker.detectForVideo(video, timestamp);
     } catch {
       // Transient inference error: skip the frame, keep the loop alive.
       return null;
@@ -121,25 +158,34 @@ export class PoseDetectionEngine {
 
   /** Release MediaPipe resources. Safe to call more than once. */
   close(): void {
+    // Mark a generation bump so an in-flight init() (see init guard)
+    // closes anything it creates after this point.
+    this.generation++;
     try {
       this.landmarker?.close();
     } catch {
       // Closing an already-failed landmarker can throw; ignore.
     }
     this.landmarker = null;
-    this.lastVideoTime = -1;
+    this.lastFrameId = -1;
+    this.lastTimestamp = -1;
   }
 
   get isInitialised(): boolean {
     return this.landmarker !== null;
   }
 
-  /** Delegate actually in use after init (GPU fallback diagnostics). */
+  /**
+   * Delegate actually in use after init. Inferred from the fallback flag
+   * (MediaPipe exposes no public accessor): 'GPU' when the configured
+   * delegate was created, 'CPU' after fallback. Diagnostics only.
+   */
   get activeDelegate(): 'GPU' | 'CPU' | null {
     if (!this.landmarker) return null;
-    // No public accessor: inferred from config unless init fell back.
     return this.fallbackUsed ? 'CPU' : (this.config.delegate ?? 'GPU');
   }
 
   private fallbackUsed = false;
+  private lastFrameId = -1;
+  private lastTimestamp = -1;
 }
