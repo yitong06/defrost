@@ -325,14 +325,15 @@ describe('invalid timestamp handling (regression)', () => {
     });
   });
 
-  it('diary entry with no serverTimestamp and no timestamp is skipped, never dated to today', () => {
+  it('diary entry with no serverTimestamp is skipped, never dated to today', () => {
+    // PainDiaryEntry carries NO client timestamp field (verified against
+    // records.ts) — a diary write without serverTimestamp has no time at all.
     const entry: WithServerTime<PainDiaryEntry> = {
       painBefore: 4,
       painAfter: null,
       activities: {},
       stopConditionReported: false,
       serverTimestamp: null,
-      timestamp: undefined,
     };
     expect(buildDailyPainTrend([entry])).toEqual([]);
   });
@@ -348,20 +349,6 @@ describe('invalid timestamp handling (regression)', () => {
     const trend = buildDailyAngleTrend([entry]);
     expect(trend).toHaveLength(1);
     expect(trend[0]?.maxMeasuredAngleDeg).toBe(84);
-  });
-
-  it('legitimate timestamp fallback applies for diary entries when serverTimestamp is null', () => {
-    const entry: WithServerTime<PainDiaryEntry> = {
-      painBefore: 3,
-      painAfter: null,
-      activities: {},
-      stopConditionReported: false,
-      serverTimestamp: null,
-      timestamp: dayMs(0), // real PainDiaryEntry client timestamp
-    };
-    const trend = buildDailyPainTrend([entry]);
-    expect(trend).toHaveLength(1);
-    expect(trend[0]?.painBefore).toBe(3);
   });
 });
 

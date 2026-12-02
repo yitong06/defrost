@@ -47,14 +47,19 @@ function dayOf(ms: number): string {
 }
 
 function serverMs(
-  entry: { serverTimestamp: Timestamp | null; startedAt?: number; timestamp?: number },
+  entry:
+    | { serverTimestamp: Timestamp | null; startedAt?: number; timestamp?: never }
+    | { serverTimestamp: Timestamp | null; startedAt?: never; timestamp?: number },
 ): number {
-  // Fallbacks use only real fields captured at write time (client timestamp
-  // for diary entries, session start for session summaries). Deliberately NO
-  // Date.now() fallback: a record with no valid timestamp must be treated as
-  // invalid, not silently dated to the current day.
+  // Fallbacks use only real write-time fields: sessions carry startedAt
+  // (SessionSummaryRecord), diary entries carry nothing but the server
+  // timestamp. Deliberately NO Date.now() fallback: a record with no valid
+  // timestamp must be treated as invalid, not silently dated to today.
   return (
-    entry.serverTimestamp?.toMillis() ?? entry.timestamp ?? entry.startedAt ?? Number.NaN
+    entry.serverTimestamp?.toMillis() ??
+    entry.timestamp ??
+    entry.startedAt ??
+    Number.NaN
   );
 }
 
@@ -65,7 +70,9 @@ function serverMs(
  * "NaN-NaN-NaN" day.
  */
 function dayKeyOf(
-  entry: { timestamp?: number; startedAt?: number; serverTimestamp: Timestamp | null },
+  entry:
+    | { serverTimestamp: Timestamp | null; startedAt?: number; timestamp?: never }
+    | { serverTimestamp: Timestamp | null; startedAt?: never; timestamp?: number },
 ): string | null {
   const ms = serverMs(entry);
   if (!Number.isFinite(ms)) return null;
