@@ -25,6 +25,7 @@ interface ReferenceScreenProps {
 }
 
 type Phase = 'live' | 'captured' | 'saved';
+type CaptureStep = 'idle' | 'countdown';
 
 const REJECTION_MESSAGES: Record<ReferenceRejectionReason, string> = {
   'no-person': 'No person was detected. Please sit in front of the camera and try again.',
@@ -70,9 +71,14 @@ export function ReferenceScreen({ reference, onReferenceSaved }: ReferenceScreen
   const cameraRef = useRef<CameraStream | null>(null);
   const movementRef = useRef<MovementEngine | null>(null);
   const landmarksRef = useRef<Landmark[] | null>(null);
+  // Tracking gate for capture: only start a countdown when the engine is
+  // reporting 'ok', so a capture never fires on a bad frame.
+  const trackingOkRef = useRef(false);
 
   const [side, setSide] = useState<ShoulderSide>(reference?.shoulderSide ?? 'right');
   const [phase, setPhase] = useState<Phase>('live');
+  const [captureStep, setCaptureStep] = useState<CaptureStep>('idle');
+  const [countdown, setCountdown] = useState(3);
   const [captured, setCaptured] = useState<ReferencePoseRecord | null>(null);
   const [rejectReason, setRejectReason] = useState<ReferenceRejectionReason | null>(null);
   const [baselineInput, setBaselineInput] = useState('');
@@ -87,6 +93,7 @@ export function ReferenceScreen({ reference, onReferenceSaved }: ReferenceScreen
   const handleObservation = useCallback(
     (observation: MovementObservation, landmarks: Landmark[] | null) => {
       landmarksRef.current = landmarks;
+      trackingOkRef.current = observation.tracking.status === 'ok';
       if (observation.tracking.status !== 'ok') {
         setTrackingMessage(
           observation.tracking.userMessage ??
@@ -192,7 +199,7 @@ export function ReferenceScreen({ reference, onReferenceSaved }: ReferenceScreen
     };
   }, []);
 
-  function handleCapture() {
+  function doCapture() {
     const video = videoRef.current;
     if (!video) return;
     const result = captureReference(
@@ -209,7 +216,33 @@ export function ReferenceScreen({ reference, onReferenceSaved }: ReferenceScreen
     } else if (result.reason) {
       setRejectReason(result.reason);
     }
+    setCaptureStep('idle');
   }
+
+  // Countdown capture: the patient starts it, then just holds the pose —
+  // no posing and clicking at the same time. The countdown only starts
+  // when tracking is currently 'ok'.
+  function startCountdown() {
+    if (!trackingOkRef.current) {
+      setRejectReason('landmarks-not-visible');
+      return;
+    }
+    setRejectReason(null);
+    setCaptureStep('countdown');
+    setCountdown(3);
+  }
+
+  useEffect(() => {
+    if (captureStep !== 'countdown') return;
+    if (countdown === 0) {
+      doCapture();
+      return;
+    }
+    const timer = window.setTimeout(() => setCountdown((c) => c - 1), 1000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [captureStep, countdown]);
+
 
   // Re-record goes through the same live capture: the camera only runs in
   // the 'live' phase, and captureReference returns a fresh record that
@@ -282,6 +315,12 @@ export function ReferenceScreen({ reference, onReferenceSaved }: ReferenceScreen
                 ref={canvasRef}
                 className="absolute inset-0 h-full w-full object-contain"
               />
+              {captureStep === 'countdown' && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/50">
+                  <span className="text-8xl font-bold text-white">{countdown}</span>
+                  <p className="mt-2 text-xl text-white">Hold your position…</p>
+                </div>
+              )}
             </div>
             <p className="mt-3 text-base text-slate-500">
               Your video stays on your device and is never uploaded.
@@ -315,12 +354,22 @@ export function ReferenceScreen({ reference, onReferenceSaved }: ReferenceScreen
                 </Button>
               </div>
             </Card>
+            <Card>
+              <p className="text-lg font-medium text-slate-800">Camera position</p>
+              <p className="mt-2 text-base leading-relaxed text-slate-600">
+                Stand or sit so your whole upper body faces the camera. For this
+                exercise, position the camera {side === 'left' ? 'on your left side' : 'on your right side'} so the
+                exercising arm is clearly visible. Your physiotherapist may also
+                prescribe a front-facing view — either works, as long as your
+                shoulder, elbow and hip can be seen.
+              </p>
+            </Card>
             <Card className="min-h-[64px]">
               {trackingMessage ? (
                 <p className="text-lg text-amber-700">{trackingMessage}</p>
               ) : (
                 <p className="text-lg text-emerald-700">
-                  Ready — hold your pose and capture.
+                  Tracking is good — you can start the capture.
                 </p>
               )}
             </Card>
@@ -329,12 +378,21 @@ export function ReferenceScreen({ reference, onReferenceSaved }: ReferenceScreen
                 <p className="text-lg text-amber-700">{REJECTION_MESSAGES[rejectReason]}</p>
               </Card>
             )}
-            <Button
-              onClick={handleCapture}
-              className="w-full bg-sky-700 text-white hover:bg-sky-800"
-            >
-              Capture pose
-            </Button>
+            {captureStep === 'countdown' ? (
+              <Button
+                onClick={() => setCaptureStep('idle')}
+                className="w-full bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+              >
+                Cancel capture
+              </Button>
+            ) : (
+              <Button
+                onClick={startCountdown}
+                className="w-full bg-sky-700 text-white hover:bg-sky-800"
+              >
+                Start capture
+              </Button>
+            )}
           </div>
         </div>
       )}
