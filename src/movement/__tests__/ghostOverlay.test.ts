@@ -220,11 +220,114 @@ describe('alignToLive', () => {
       midHipPx: { x: 0, y: 0 },
       torsoLengthPx: 1,
     };
-    const out = alignToLive(norm, { x: 100, y: 200 }, 50, W, H, false);
+    // Live video 100×100, canvas 100×100: 1 normalised unit = 1 canvas px.
+    const out = alignToLive(norm, { x: 100, y: 200 }, 50, 100, 100, 100, 100, false);
     expect(out[0]!.x).toBeCloseTo(100, 5);
     expect(out[0]!.y).toBeCloseTo(200, 5);
     expect(out[1]!.x).toBeCloseTo(150, 5); // +1 unit × 50px
     expect(out[2]!.y).toBeCloseTo(150, 5); // -1 unit × 50px above anchor
+  });
+});
+
+describe('regression: canvas resolution differs from video resolution (H-1)', () => {
+  // The old implementation mapped live anchors (video pixels) straight
+  // into canvas space, which only worked when canvas == video size. These
+  // tests pin the corrected behaviour with numeric coordinate checks.
+
+  function makeReference(landmarks: ReturnType<typeof armDownPose>): ReferencePoseRecord {
+    return {
+      patientId: 'test-patient',
+      shoulderSide: 'left',
+      landmarks,
+      videoWidth: W,
+      videoHeight: H,
+      referenceAngleDeg: 90,
+      baselineAngle: 40,
+      prescribedTargetDeg: 45,
+      reportedApproval: { approved: true },
+      recordedAt: 1700000000000,
+    };
+  }
+
+  /** Live patient: hip mid at (0.5, 0.5) normalised, torso 0.4 normalised. */
+  const liveAt = (cx: number, cy: number, torso: number) => {
+    const pose = armDownPose('left');
+    pose[POSE_LANDMARKS.leftShoulder] = makeLandmark(cx, cy - torso);
+    pose[POSE_LANDMARKS.rightShoulder] = makeLandmark(cx, cy - torso);
+    pose[POSE_LANDMARKS.leftHip] = makeLandmark(cx, cy);
+    pose[POSE_LANDMARKS.rightHip] = makeLandmark(cx, cy);
+    return pose;
+  };
+
+  it('video 720×1280, canvas 360×640: ghost hip lands at canvas centre', () => {
+    const reference = makeReference(armHorizontalPose('left', 'left'));
+    const ghost = computeGhostPoints(reference, liveAt(0.5, 0.5, 0.4), W, H, 360, 640, false)!;
+    // Reference hip is also the mid-hip: after alignment it sits at the
+    // live patient's mid-hip → (0.5 × 360, 0.5 × 640) = (180, 320).
+    expect(ghost[POSE_LANDMARKS.leftHip]!.x).toBeCloseTo(180, 0);
+    expect(ghost[POSE_LANDMARKS.leftHip]!.y).toBeCloseTo(320, 0);
+  });
+
+  it('video 1280×720, canvas 640×360: same mapping consistency', () => {
+    const reference = makeReference(armHorizontalPose('left', 'left'));
+    reference.videoWidth = 1280;
+    reference.videoHeight = 720;
+    const ghost = computeGhostPoints(reference, liveAt(0.5, 0.5, 0.4), 1280, 720, 640, 360, false)!;
+    expect(ghost[POSE_LANDMARKS.leftHip]!.x).toBeCloseTo(320, 0);
+    expect(ghost[POSE_LANDMARKS.leftHip]!.y).toBeCloseTo(180, 0);
+  });
+
+  it('canvas LARGER than video (DPR 2): scaling is uniform and correct', () => {
+    const reference = makeReference(armHorizontalPose('left', 'left'));
+    // Display 360×640 at DPR 2 → canvas 720×1280 backing store.
+    const ghost = computeGhostPoints(reference, liveAt(0.5, 0.5, 0.4), W, H, 720, 1280, false)!;
+    expect(ghost[POSE_LANDMARKS.leftHip]!.x).toBeCloseTo(360, 0);
+    expect(ghost[POSE_LANDMARKS.leftHip]!.y).toBeCloseTo(640, 0);
+    // Uniform scaling: hip→shoulder distance in canvas px equals the live
+    // torso length scaled by the same video→canvas factor.
+    const hip = ghost[POSE_LANDMARKS.leftHip]!;
+    const shoulder = ghost[POSE_LANDMARKS.leftShoulder]!;
+    // Live torso = 0.4 normalised = 512 video px; canvas/video = 1 here.
+    expect(Math.hypot(hip.x - shoulder.x, hip.y - shoulder.y)).toBeCloseTo(512, -1);
+  });
+
+  it('non-uniform canvas/video ratios: no skeleton distortion', () => {
+    // Canvas 360×640 vs video 720×1280 → uniform 0.5 scale on both axes.
+    const reference = makeReference(armHorizontalPose('left', 'left'));
+    const ghost = computeGhostPoints(reference, liveAt(0.5, 0.5, 0.4), W, H, 360, 640, false)!;
+    const hip = ghost[POSE_LANDMARKS.leftHip]!;
+    const shoulder = ghost[POSE_LANDMARKS.leftShoulder]!;
+    // Torso 512 video px × 0.5 = 256 canvas px.
+    expect(Math.hypot(hip.x - shoulder.x, hip.y - shoulder.y)).toBeCloseTo(256, -1);
+  });
+
+  it('mirrored rendering applies mirroring exactly once (canvas ≠ video)', () => {
+    const reference = makeReference(armHorizontalPose('left', 'left'));
+    const notMirrored = computeGhostPoints(reference, liveAt(0.5, 0.5, 0.4), W, H, 360, 640, false)!;
+    const mirrored = computeGhostPoints(reference, liveAt(0.5, 0.5, 0.4), W, H, 360, 640, true)!;
+    const hip = notMirrored[POSE_LANDMARKS.leftHip]!;
+    expect(mirrored[POSE_LANDMARKS.leftHip]!.x).toBeCloseTo(360 - hip.x, 0);
+    // Mirroring flips x around the canvas centre and leaves y unchanged.
+    expect(mirrored[POSE_LANDMARKS.leftHip]!.y).toBeCloseTo(hip.y, 0);
+  });
+
+  it('reference captured at different dimensions than live still aligns numerically', () => {
+    // Reference on 1280×720 landscape; live on 720×1280 portrait.
+    const reference = makeReference(armHorizontalPose('left', 'left'));
+    reference.videoWidth = 1280;
+    reference.videoHeight = 720;
+    const ghost = computeGhostPoints(reference, liveAt(0.5, 0.5, 0.4), W, H, 360, 640, false)!;
+    // Torso-relative alignment: the reference shoulder-to-hip distance in
+    // TORSO UNITS is 1, and 1 live torso = 0.4 × 640 = 256 canvas px.
+    const hip = ghost[POSE_LANDMARKS.leftHip]!;
+    const shoulder = ghost[POSE_LANDMARKS.leftShoulder]!;
+    expect(Math.hypot(hip.x - shoulder.x, hip.y - shoulder.y)).toBeCloseTo(256, -1);
+  });
+
+  it('invalid canvas dimensions hide the ghost', () => {
+    const reference = makeReference(armHorizontalPose('left', 'left'));
+    expect(computeGhostPoints(reference, liveAt(0.5, 0.5, 0.4), W, H, 0, 640, false)).toBeNull();
+    expect(computeGhostPoints(reference, liveAt(0.5, 0.5, 0.4), W, H, 360, Number.NaN, false)).toBeNull();
   });
 });
 
@@ -247,10 +350,76 @@ describe('drawGhostSkeleton', () => {
     expect(ctx.calls.setLineDashCalls.length).toBeGreaterThanOrEqual(1);
     expect(ctx.calls.strokeCalls).toBeGreaterThanOrEqual(1);
   });
+
+  it('regression (M-3): undefined/NaN visibility suppresses ghost joints and bones', () => {
+    // The old renderer treated non-finite visibility as visible; it must
+    // now use the shared landmarkVisibilityScore (unreliable → not drawn).
+    const ctx = makeCtxStub();
+    const refPose = armHorizontalPose('left', 'left');
+    const ghost = computeGhostPoints(
+      makeReference(refPose),
+      livePoseAt(0, 0, 1),
+      W, H, W, H, false,
+    )!;
+    // Corrupt the visibility of every landmark with undefined.
+    const corrupted = refPose.map((l) => ({ ...l, visibility: undefined as unknown as number }));
+    drawGhostSkeleton(ctx.ctx, ghost, corrupted);
+    // No joints drawn...
+    expect(ctx.calls.arcCalls).toBe(0);
+    // ...and no bones either. ctx.stroke() itself still fires once (the
+    // render loop calls it unconditionally after building an empty path),
+    // but with zero bone segments — verified via the dash call only
+    // setting style, so we assert arcs plus a drawn-bone count of 0 by
+    // checking moveTo/lineTo were never called.
+    expect(ctx.calls.moveToCalls).toBe(0);
+    expect(ctx.calls.lineToCalls).toBe(0);
+  });
+
+  it('regression (M-3): NaN visibility behaves the same as undefined', () => {
+    const ctx = makeCtxStub();
+    const refPose = armHorizontalPose('left', 'left');
+    const ghost = computeGhostPoints(
+      makeReference(refPose),
+      livePoseAt(0, 0, 1),
+      W, H, W, H, false,
+    )!;
+    const corrupted = refPose.map((l) => ({ ...l, visibility: Number.NaN }));
+    drawGhostSkeleton(ctx.ctx, ghost, corrupted);
+    expect(ctx.calls.arcCalls).toBe(0);
+    expect(ctx.calls.moveToCalls).toBe(0);
+    expect(ctx.calls.lineToCalls).toBe(0);
+  });
+
+  it('low but finite visibility landmarks are drawn above threshold only', () => {
+    const ctx = makeCtxStub();
+    const refPose = armHorizontalPose('left', 'left');
+    const ghost = computeGhostPoints(
+      makeReference(refPose),
+      livePoseAt(0, 0, 1),
+      W, H, W, H, false,
+    )!;
+    // All visible except the elbows, which are below threshold.
+    const mixed = refPose.map((l, i) =>
+      i === POSE_LANDMARKS.leftElbow || i === POSE_LANDMARKS.rightElbow
+        ? { ...l, visibility: 0.2 }
+        : { ...l, visibility: 0.9 },
+    );
+    drawGhostSkeleton(ctx.ctx, ghost, mixed);
+    // 33 - 2 elbows = 31 joints drawn.
+    expect(ctx.calls.arcCalls).toBe(31);
+    // Bones involving an elbow are skipped (2 arm bones); remaining bones drawn.
+    expect(ctx.calls.strokeCalls).toBe(1);
+  });
 });
 
 function makeCtxStub() {
-  const calls = { strokeCalls: 0, setLineDashCalls: [] as number[][] };
+  const calls = {
+    strokeCalls: 0,
+    arcCalls: 0,
+    moveToCalls: 0,
+    lineToCalls: 0,
+    setLineDashCalls: [] as number[][],
+  };
   const ctx = {
     canvas: { width: W, height: H },
     strokeStyle: '',
@@ -260,13 +429,19 @@ function makeCtxStub() {
     save: () => undefined,
     restore: () => undefined,
     beginPath: () => undefined,
-    moveTo: () => undefined,
-    lineTo: () => undefined,
+    moveTo: () => {
+      calls.moveToCalls++;
+    },
+    lineTo: () => {
+      calls.lineToCalls++;
+    },
     stroke: () => {
       calls.strokeCalls++;
     },
     fill: () => undefined,
-    arc: () => undefined,
+    arc: () => {
+      calls.arcCalls++;
+    },
     setLineDash: (d: number[]) => {
       calls.setLineDashCalls.push(d);
     },

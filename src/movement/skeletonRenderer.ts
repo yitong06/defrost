@@ -35,10 +35,10 @@ const BONES: Array<[number, number]> = [
   [POSE_LANDMARKS.rightShoulder, POSE_LANDMARKS.rightHip],
   // Left arm
   [POSE_LANDMARKS.leftShoulder, POSE_LANDMARKS.leftElbow],
-  [POSE_LANDMARKS.leftElbow, 15], // left wrist
+  [POSE_LANDMARKS.leftElbow, POSE_LANDMARKS.leftWrist],
   // Right arm
   [POSE_LANDMARKS.rightShoulder, POSE_LANDMARKS.rightElbow],
-  [POSE_LANDMARKS.rightElbow, 16], // right wrist
+  [POSE_LANDMARKS.rightElbow, POSE_LANDMARKS.rightWrist],
 ];
 
 /** Map a normalised landmark coordinate to canvas pixels. */
@@ -54,6 +54,27 @@ export function toCanvasPoint(
     y: landmark.y * canvasHeight,
   };
 }
+
+/**
+ * Layout contract for the camera screen (Member 1 → Member 2):
+ *
+ * The video element and the canvas overlay must show the SAME image area.
+ * The two supported layouts:
+ *
+ * 1. ASPECT-PRESERVING (recommended, used by the sandbox): the display box
+ *    takes the video's native aspect ratio, so a normalised landmark
+ *    (x,y) maps to the full canvas: `(x*canvasW, y*canvasH)`.
+ *
+ * 2. COVER-CROPPED (optional): the video fills a fixed box via
+ *    `object-fit: cover` and is cropped. In that case the canvas must NOT
+ *    be the display box — the visible image area must be computed first
+ *    (letterbox/crop offsets) and the canvas sized to that visible area.
+ *
+ * In both cases the canvas BACKING STORE should be
+ * `displaySize × devicePixelRatio` for crisp lines, and the transform
+ * functions in this module already handle video→canvas scaling and
+ * mirroring uniformly for the live skeleton AND the ghost overlay.
+ */
 
 /**
  * Draw a full skeleton overlay. Landmarks with visibility below the

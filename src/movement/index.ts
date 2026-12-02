@@ -58,3 +58,5 @@ export type {
 } from './ghostOverlay';
 export { buildMovementComparison } from './movementComparison';
 export type { MovementComparison } from './movementComparison';
+export { SessionAggregator } from './sessionAggregation';
+export type { SessionSummary } from './sessionAggregation';

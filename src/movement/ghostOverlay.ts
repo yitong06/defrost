@@ -21,6 +21,7 @@
 
 import {
   Landmark,
+  landmarkVisibilityScore,
   POSE_LANDMARKS,
   ReferencePoseRecord,
 } from './types';
@@ -101,27 +102,35 @@ export function normaliseSkeleton(
 }
 
 /**
- * Map a normalised skeleton onto the CURRENT live frame: re-anchor at the
- * live mid-hip and scale to the live torso length.
+ * Map a normalised skeleton onto the CURRENT live frame and transform the
+ * result into CANVAS coordinates.
  *
- * The output is in the CURRENT canvas coordinate system (pixels), ready
- * for rendering, including mirroring for the front camera.
+ * Both the ghost and the live skeleton are normalised in their OWN video
+ * pixel spaces (torso-relative), so alignment is resolution-independent.
+ * The result is then mapped through the shared video→canvas transform:
+ * normalise-by-video-dimensions → scale-by-canvas → mirror once. This is
+ * the exact same mapping the live skeleton uses (see
+ * normalisedToCanvasPoint in skeletonRenderer.ts), so both skeletons land
+ * in the same coordinate space even when the canvas resolution differs
+ * from the video resolution (devicePixelRatio, different display size).
  */
 export function alignToLive(
   normalised: NormalisedSkeleton,
-  liveMidHipPx: Point,
-  liveTorsoLengthPx: number,
+  liveMidHipNorm: Point,
+  liveTorsoLengthNorm: number,
+  videoWidth: number,
+  videoHeight: number,
   canvasWidth: number,
-  _canvasHeight: number,
+  canvasHeight: number,
   mirrored: boolean,
 ): Point[] {
   return normalised.points.map((p) => {
-    let x = liveMidHipPx.x + p.x * liveTorsoLengthPx;
-    const y = liveMidHipPx.y + p.y * liveTorsoLengthPx;
-    // Mirror around the canvas centre, matching the mirrored live view.
-    // (Mirroring is applied last so it never distorts proportions.)
-    if (mirrored) x = canvasWidth - x;
-    return { x, y };
+    // Ghost point in live-video normalised coordinates.
+    const xNorm = (liveMidHipNorm.x + p.x * liveTorsoLengthNorm) / videoWidth;
+    const yNorm = (liveMidHipNorm.y + p.y * liveTorsoLengthNorm) / videoHeight;
+    // Shared transform into canvas space (mirroring applied exactly once).
+    const x = (mirrored ? 1 - xNorm : xNorm) * canvasWidth;
+    return { x, y: yNorm * canvasHeight };
   });
 }
 
@@ -149,9 +158,9 @@ export const GHOST_BONES: Array<[number, number]> = [
   [POSE_LANDMARKS.leftShoulder, POSE_LANDMARKS.leftHip],
   [POSE_LANDMARKS.rightShoulder, POSE_LANDMARKS.rightHip],
   [POSE_LANDMARKS.leftShoulder, POSE_LANDMARKS.leftElbow],
-  [POSE_LANDMARKS.leftElbow, 15],
+  [POSE_LANDMARKS.leftElbow, POSE_LANDMARKS.leftWrist],
   [POSE_LANDMARKS.rightShoulder, POSE_LANDMARKS.rightElbow],
-  [POSE_LANDMARKS.rightElbow, 16],
+  [POSE_LANDMARKS.rightElbow, POSE_LANDMARKS.rightWrist],
 ];
 
 /**
@@ -194,15 +203,16 @@ export function computeGhostPoints(
   );
   if (!ghostNorm || !liveNorm) return null;
 
-  // Re-anchor the ghost onto the live patient's position and scale,
-  // then convert live normalised points back to canvas pixels.
-  const liveMidHipPx: Point = liveNorm.midHipPx;
-  const liveTorsoPx = liveNorm.torsoLengthPx;
-
+  // Re-anchor the ghost onto the live patient's position and scale. The
+  // anchors stay in live-video PIXEL space; alignToLive converts to canvas
+  // space using the live video dimensions, so the mapping is correct even
+  // when the canvas backing store differs from the video resolution.
   return alignToLive(
     ghostNorm,
-    liveMidHipPx,
-    liveTorsoPx,
+    liveNorm.midHipPx,
+    liveNorm.torsoLengthPx,
+    liveVideoWidth,
+    liveVideoHeight,
     canvasWidth,
     canvasHeight,
     mirrored,
@@ -250,9 +260,11 @@ export function drawGhostSkeleton(
     const pa = ghostPoints[a];
     const pb = ghostPoints[b];
     if (!pa || !pb) continue;
+    // Shared normalisation: missing/undefined/NaN visibility is unreliable
+    // (consistent with the live renderer and the visibility gate).
     if (
-      (la && Number.isFinite(la.visibility) && la.visibility < visibilityThreshold) ||
-      (lb && Number.isFinite(lb.visibility) && lb.visibility < visibilityThreshold)
+      landmarkVisibilityScore(la) < visibilityThreshold ||
+      landmarkVisibilityScore(lb) < visibilityThreshold
     ) {
       continue;
     }
@@ -264,9 +276,7 @@ export function drawGhostSkeleton(
 
   for (let i = 0; i < ghostPoints.length; i++) {
     const lm = referenceLandmarks?.[i] as Landmark | undefined;
-    if (lm && Number.isFinite(lm.visibility) && lm.visibility < visibilityThreshold) {
-      continue;
-    }
+    if (landmarkVisibilityScore(lm) < visibilityThreshold) continue;
     const p = ghostPoints[i];
     if (!p) continue;
     ctx.beginPath();

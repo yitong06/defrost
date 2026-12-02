@@ -22,6 +22,8 @@ export const POSE_LANDMARKS = {
   rightShoulder: 12,
   leftElbow: 13,
   rightElbow: 14,
+  leftWrist: 15,
+  rightWrist: 16,
   leftHip: 23,
   rightHip: 24,
 } as const;
@@ -112,6 +114,12 @@ export interface MovementObservation {
   angle: AngleMeasurement | null;
   tracking: TrackingQuality;
   targetAtSession: number;
+  /**
+   * Cumulative running→paused transitions since the session started,
+   * counted by the engine's state machine (observations are suppressed
+   * while paused, so the count travels on running observations).
+   */
+  pauseCount: number;
   timestamp: number;
 }
 

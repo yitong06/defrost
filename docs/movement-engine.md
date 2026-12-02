@@ -1,37 +1,66 @@
 # Movement Engine — Interfaces and Integration Contract (Member 1)
 
-This document defines the proposed TypeScript interfaces and integration
-contract for the computer vision / movement analysis modules. Abigail (Member 2)
-consumes these from the React UI; Yonghee (Member 3) consumes the session and
-reference structures for Firestore. These are proposals until the team agrees.
+This document defines the TypeScript interfaces and integration contract
+for the computer vision / movement analysis modules. Abigail (Member 2)
+consumes these from the React UI; Yonghee (Member 3) consumes the session
+and reference structures for Firestore.
 
 ## Scope
 
-The movement engine is framework-independent TypeScript: no React, no Firebase
-imports. It lives under `src/movement/` and is exercised through a thin React
-camera component provided jointly with Member 2.
+The movement engine is framework-independent TypeScript: no React, no
+Firebase imports. It lives under `src/movement/` and is exercised through
+a thin React camera component provided jointly with Member 2.
 
-## Proposed folder structure
+## Folder structure
 
 ```
 src/
   movement/                 # Member 1 — pure TypeScript, no React/Firebase
-    types.ts                # all interfaces below
+    types.ts                # all interfaces below + shared constants
     poseDetection.ts        # MediaPipe Pose Landmarker wrapper
     shoulderAngle.ts        # angle math (pure functions)
     landmarkVisibility.ts   # tracking quality checks
+    camera.ts               # getUserMedia wrapper + cleanup
+    skeletonRenderer.ts     # live skeleton canvas rendering
     referenceRecording.ts   # capture + validate static reference pose
-    ghostOverlay.ts         # reference normalisation + overlay coordinates
+    ghostOverlay.ts         # ghost normalisation + overlay coordinates
+    movementComparison.ts   # baseline/target/reference/current snapshot
     sessionObservation.ts   # start/pause/stop + observation records
+    sessionAggregation.ts   # session-level summary for the backend
+    movementLoop.ts         # rAF loop + duplicate-frame guard + teardown
     __tests__/              # Vitest unit tests (synthetic landmark data)
   components/               # Member 2 (Abigail)
   services/                 # Member 3 (Yonghee — Firebase)
 ```
 
+## Camera screen layout contract (Abigail — IMPORTANT)
+
+The video element and the canvas overlay must display the SAME image area.
+Two supported layouts:
+
+1. **Aspect-preserving (recommended; used by `sandbox/cv-test.html`):**
+   size the display container to the video's native aspect ratio (set
+   `aspect-ratio` from `video.videoWidth/videoHeight` on
+   `loadedmetadata`). Canvas backing store = `displaySize ×
+   devicePixelRatio`. Then a normalised landmark maps to
+   `(x*canvas.width, y*canvas.height)` and everything aligns.
+
+2. **Cover-cropped (optional):** if the video fills a fixed box via
+   `object-fit: cover`, the canvas must NOT be that box. Compute the
+   visible image area (crop offsets) first and size the canvas to it.
+
+Resize handling: listen for window `resize` and `orientationchange`;
+re-read `getBoundingClientRect() × devicePixelRatio` and update
+`canvas.width/height`. Re-render on the next observation frame.
+
+Mirroring: the front camera is displayed CSS-mirrored
+(`transform: scaleX(-1)`). Both `drawSkeleton` and the ghost overlay
+accept a `mirrored` flag and mirror around the canvas centre exactly
+once. Use `mirrored: true` for the front camera.
+
 ## Core types
 
 ```ts
-// Body landmarks -----------------------------------------------------------
 export interface Landmark {
   x: number; // normalised [0,1], image coordinates
   y: number;
@@ -41,93 +70,144 @@ export interface Landmark {
 
 export type ShoulderSide = 'left' | 'right';
 
-// MediaPipe landmark indices used by DeFrost
 export const POSE_LANDMARKS = {
-  leftShoulder: 11, rightShoulder: 13 - 2, // placeholder — see note below
+  leftShoulder: 11, rightShoulder: 12,
+  leftElbow: 13, rightElbow: 14,
+  leftWrist: 15, rightWrist: 16,
+  leftHip: 23, rightHip: 24,
 } as const;
 
-// Tracking quality ---------------------------------------------------------
-export type TrackingStatus =
-  | 'ok'
-  | 'no-person'
-  | 'landmarks-not-visible'
-  | 'camera-error'
-  | 'paused'
-  | 'stopped';
+// MediaPipe landmark indices are stable across versions.
+```
 
-export interface TrackingQuality {
-  status: TrackingStatus;
-  visibleLandmarks: boolean;   // required landmarks above threshold
-  userMessage?: string;        // coordinated wording with Member 2
-}
+`landmarkVisibilityScore(landmark)` is the single shared visibility
+normalisation: missing/undefined/NaN → 0. Both the visibility gate, the
+live renderer and the ghost renderer use it — do not re-implement.
 
-// Angle measurement --------------------------------------------------------
-export interface AngleMeasurement {
-  valueDeg: number | null;    // null when tracking insufficient
-  isEstimate: true;           // always labelled an estimate
-  timestamp: number;
-}
+## Angle measurement
 
-// Reference pose -----------------------------------------------------------
-export interface ReferencePose {
+The estimated shoulder angle = angle between shoulder→elbow and
+shoulder→hip vectors in pixel space, computed with the ACTUAL video
+dimensions (`processFrame(landmarks, timestamp, videoWidth,
+videoHeight)`). The loop passes `video.videoWidth/videoHeight`
+automatically. Angles are estimates from one 2D camera view; movement
+toward/away from the camera under-reads. Never present as clinical
+measurements.
+
+## Reference recording and storage (Yonghee)
+
+`ReferencePoseRecord`:
+
+```ts
+{
   patientId: string;
-  shoulderSide: ShoulderSide;
-  landmarks: Landmark[];      // normalised (torso-relative) coordinates
-  baselineAngle: number;      // initial recorded ability
-  prescribedTargetDeg: number;// set only on professional instruction
-  reportedApproval: {
-    approved: boolean;
-    note?: string;            // patient-reported, not system-verified
-  };
-  recordedAt: number;
-}
-
-// Session observation ------------------------------------------------------
-export type SessionStatus = 'idle' | 'running' | 'paused' | 'stopped';
-
-export interface MovementObservation {
-  sessionId: string;
-  patientId: string;
-  status: SessionStatus;
-  angle: AngleMeasurement | null;
-  tracking: TrackingQuality;
-  targetAtSession: number;    // prescribed target used this session
-  timestamp: number;
+  shoulderSide: 'left' | 'right';
+  landmarks: Landmark[];       // RAW MediaPipe normalised coordinates
+  videoWidth: number;          // capture-time video dimensions
+  videoHeight: number;         // (needed for aspect-correct ghost rendering)
+  referenceAngleDeg: number;   // measured angle of the reference pose
+  baselineAngle: number;       // initial recorded ability
+  prescribedTargetDeg: number; // HUMAN-ENTERED per professional instruction
+  reportedApproval: { approved: boolean; note?: string };
+  recordedAt: number;          // epoch ms
 }
 ```
 
-> Note: the MediaPipe landmark index constants above are illustrative. The real
-> indices (shoulder, elbow, hip) will be defined exactly in `types.ts` on Day 1
-> from the MediaPipe Pose documentation (11/12 shoulders, 13/14 elbows,
-> 23/24 hips).
+**Storage format clarification (agreed semantics):** the stored
+`landmarks` are RAW MediaPipe normalised coordinates together with
+capture-time `videoWidth/videoHeight`. Torso-relative normalisation is
+computed at render time by the ghost overlay — it is NOT pre-applied
+before storage. This keeps alignment maths changeable without migrating
+stored data.
 
-## Contract with Member 2 (Abigail)
+The record is JSON-serialisable; `serialiseReference` /
+`parseReference` (with corruption rejection) are available. Three fields
+must be added to the backend's stored document: `videoWidth`,
+`videoHeight`, `referenceAngleDeg`. **Use this shared type instead of a
+local mirror** — the engine's `ReferencePoseRecord` is the single
+definition.
 
-- The engine exposes a small facade (e.g. `MovementEngine` class) with
-  `start()`, `pause()`, `stop()`, `onFrame(update)` for UI binding.
-- `TrackingQuality.userMessage` carries patient-facing wording; final strings
-  are agreed with Abigail.
-- Canvas rendering input: the engine emits live landmarks + (optional) ghost
-  overlay points in normalised coordinates; the UI maps them to canvas size,
-  including mirrored front-camera display.
+Capture flow: `captureReference(...)` validates tracking quality first
+and returns `ok: false` with a reason on any failure — the stored
+reference is only replaced when `ok === true`. Approval is applied with
+`withApproval` after the patient confirms; it is patient-reported, never
+system-verified.
 
-## Contract with Member 3 (Yonghee)
+## Session summary integration (Yonghee)
 
-- `MovementObservation` records are the unit stored per session tick.
-- `ReferencePose` is the stored reference document. Re-recording replaces it
-  only after confirmation; the old reference is kept until replaced.
-- No raw camera frames, images or video leave the device.
+`SessionAggregator` (in `sessionAggregation.ts`) produces exactly the
+`SessionSummaryRecord` the backend contract expects:
 
-## Angle method (summary)
+```ts
+{
+  sessionId, shoulderSide,
+  maxMeasuredAngleDeg: number | null,  // best valid reach; null = never tracked
+  prescribedTargetDeg,                 // snapshot at session start
+  pauseCount,                          // from engine-reported cumulative count
+  wasStoppedEarly, endedAt, startedAt,
+  durationSec,                         // INCLUDES paused time
+  validFrameRatio,                     // valid frames / processed frames
+}
+```
 
-Estimated shoulder abduction/flexion angle = angle between the
-shoulder→elbow vector and the shoulder→hip vector, computed in 2D image
-coordinates after visibility checks, with clamping before `acos` and a light
-moving-average smoother. Full implementation notes live with the code.
+Per-frame observations are NOT persisted — feed the aggregator from the
+loop callback and write ONE summary via `saveSessionSummary` when the
+session ends. `summarise()` returns null for an empty session (do not
+persist those).
 
-## Testing
+**Pause counting contract:** the engine's state machine counts
+running→paused transitions and stamps the cumulative `pauseCount` on
+every running observation (observations are suppressed while paused).
+The aggregator reads that field. If a session ends while paused, no
+observation carries the final count — the session screen must read
+`engine.pauseCount` (the authoritative getter) at stop time and pass it
+to the summary.
 
-Unit tests (Vitest, synthetic landmarks) cover: known angles, invalid/missing
-landmarks, low visibility, coordinate scaling, mirrored coordinates, reference
-normalisation, paused/stopped states. Manual smartphone testing is reported
-separately with honest pass/fail status.
+## MediaPipe initialisation and cleanup
+
+- `init()` is concurrency-safe (overlapping calls share one landmarker)
+  and falls back GPU → CPU automatically. Retry after failure works.
+- `close()` during a pending `init()` releases anything created after
+  teardown — no leaked GPU/wasm resources.
+- The loop skips duplicate camera frames (identity =
+  `video.currentTime`), keeping MediaPipe timestamps strictly
+  increasing.
+- `teardownCameraSession(loop, pose, camera)` on every screen exit:
+  stops the rAF loop, closes MediaPipe, stops camera tracks. Safe
+  repeatedly and with nulls.
+
+## Frontend lifecycle (Abigail)
+
+1. On mount: `openCamera(video)` → `await pose.init()` →
+   `new MovementEngine(...)` → `engine.start()` →
+   `new MovementLoop({...}).start()`.
+2. Per frame: render `drawSkeleton` (then ghost via
+   `computeGhostPoints` + `drawGhostSkeleton`); readouts via
+   `buildMovementComparison(obs.angle, reference, obs.tracking)`.
+3. `engine.pause()/resume()/stop()` for session control; a
+   `SessionAggregator.record(obs)` per observation;
+   `summarise()` + `saveSessionSummary` on session end.
+4. On unmount: `teardownCameraSession(...)` and `aggregator.reset()`.
+
+## Safety requirements (all members)
+
+- Baseline, prescribed target, reference angle and current angle are
+  separate values; the engine never derives or updates the prescribed
+  target from performance.
+- Monitoring pauses when landmarks are unreliable; paused/stopped
+  sessions record nothing.
+- The ghost is a visual reference only — presentation must never
+  instruct patients to force movements toward it.
+- No raw camera footage is stored; only numeric landmarks/angles leave
+  the frame loop.
+- Patient-reported approval is clearly labelled as patient-reported.
+- No recovery percentages, correctness scores or medical conclusions.
+
+## Known limitations
+
+- 2D single-view estimation: toward/away camera movement under-reads.
+- Ghost alignment assumes an upright torso (no rotation correction).
+- Uniform torso-length scaling approximates perspective at fixed
+  camera distance (MVP assumption).
+- Manual browser/smartphone verification and goniometer accuracy
+  testing remain pending.

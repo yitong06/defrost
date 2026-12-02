@@ -43,7 +43,11 @@ export class MovementLoop {
     const now = performance.now();
 
     if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-      const result = pose.detect(video, now);
+      // Frame identity is video.currentTime: it only changes when the
+      // camera delivers a NEW frame, unlike performance.now() which
+      // advances every animation tick. PoseDetectionEngine keeps its own
+      // strictly increasing MediaPipe clock, so both constraints hold.
+      const result = pose.detect(video, video.currentTime);
       if (result) {
         const landmarks: Landmark[] | null =
           result.landmarks && result.landmarks.length > 0
