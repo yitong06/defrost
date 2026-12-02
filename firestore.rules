@@ -50,7 +50,7 @@ service cloud.firestore {
     }
 
     function optionalString(fields, key) {
-      return !(key in request.resource.data) || request.resource.data[key] is string;
+      return !(key in fields) || fields[key] is string;
     }
 
     function isLandmark(l) {
