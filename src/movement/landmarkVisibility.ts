@@ -9,6 +9,7 @@
 import {
   DEFAULT_TRACKING_CONFIG,
   Landmark,
+  landmarkVisibilityScore,
   requiredLandmarksFor,
   TrackingConfig,
   TrackingQuality,
@@ -18,13 +19,12 @@ import {
 /** Reason tracking is unusable, used for status mapping. */
 export type VisibilityFailureReason = 'no-landmarks' | 'low-visibility';
 
-/** Check one landmark's visibility against the configured threshold. */
-function isVisible(landmark: Landmark, threshold: number): boolean {
-  return (
-    landmark !== undefined &&
-    Number.isFinite(landmark.visibility) &&
-    landmark.visibility >= threshold
-  );
+/**
+ * Check one landmark's visibility against the configured threshold.
+ * Uses the shared normalisation: missing/undefined/non-finite → unreliable.
+ */
+function isVisible(landmark: Landmark | undefined, threshold: number): boolean {
+  return landmarkVisibilityScore(landmark) >= threshold;
 }
 
 export interface VisibilityResult {

@@ -4,6 +4,10 @@
  * requestAnimationFrame-driven loop that feeds camera frames to MediaPipe,
  * then to visibility/angle analysis, and emits observations to a callback.
  * The UI (Member 2) subscribes with onObservation and renders.
+ *
+ * Reliability: start() is idempotent (no duplicate rAF loops), stop()
+ * cancels the pending frame, and errors thrown by the observation callback
+ * are caught so one bad frame cannot kill the loop.
  */
 
 import { CameraStream } from './camera';
@@ -26,6 +30,7 @@ export class MovementLoop {
 
   constructor(private readonly options: MovementLoopOptions) {}
 
+  /** Starts the loop. Calling start() while running is a no-op. */
   start(): void {
     if (this.running) return;
     this.running = true;
@@ -44,14 +49,29 @@ export class MovementLoop {
           result.landmarks && result.landmarks.length > 0
             ? (result.landmarks[0] as unknown as Landmark[])
             : null;
-        const observation = movement.processFrame(landmarks, now);
-        if (observation) onObservation(observation, landmarks);
+        // Native video dimensions: required for correct angles across
+        // portrait/landscape and different aspect ratios. Both are read
+        // from the same element each frame, so orientation changes are
+        // picked up automatically.
+        const observation = movement.processFrame(
+          landmarks,
+          now,
+          video.videoWidth || undefined,
+          video.videoHeight || undefined,
+        );
+        if (observation) {
+          try {
+            onObservation(observation, landmarks);
+          } catch {
+            // A bad subscriber must not kill the tracking loop.
+          }
+        }
       }
     }
     this.rafId = requestAnimationFrame(this.tick);
   };
 
-  /** Stop the loop and cancel the pending animation frame. */
+  /** Stop the loop and cancel the pending animation frame. Safe repeatedly. */
   stop(): void {
     this.running = false;
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
@@ -65,14 +85,15 @@ export class MovementLoop {
 
 /**
  * Full teardown for a camera session: loop, MediaPipe and camera tracks.
- * Called when leaving the camera screen so nothing leaks.
+ * Called when leaving the camera screen so nothing leaks. Safe to call
+ * repeatedly and on partially-initialised sessions.
  */
 export function teardownCameraSession(
-  loop: MovementLoop,
-  pose: PoseDetectionEngine,
-  camera: CameraStream,
+  loop: MovementLoop | null,
+  pose: PoseDetectionEngine | null,
+  camera: CameraStream | null,
 ): void {
-  loop.stop();
-  pose.close();
-  camera.stop();
+  loop?.stop();
+  pose?.close();
+  camera?.stop();
 }

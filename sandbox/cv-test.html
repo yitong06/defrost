@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DeFrost Movement Engine — Temporary Test Page</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, sans-serif;
+      background: #111;
+      color: #eee;
+      max-width: 640px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+    h1 { font-size: 1.1rem; margin-bottom: 4px; }
+    .subtitle { font-size: 0.8rem; color: #888; margin-bottom: 16px; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    button {
+      font-size: 1rem;
+      padding: 12px 20px;
+      border-radius: 10px;
+      border: none;
+      cursor: pointer;
+      flex: 1;
+      min-width: 140px;
+    }
+    #startBtn { background: #2e7d32; color: #fff; }
+    #stopBtn { background: #b71c1c; color: #fff; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .side-toggle { display: flex; margin-bottom: 12px; }
+    .side-toggle label { flex: 1; text-align: center; padding: 10px; background: #222; cursor: pointer; }
+    .side-toggle input { display: none; }
+    .side-toggle label.selected { background: #0d47a1; }
+    #videoWrap { position: relative; width: 100%; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 3/4; }
+    #video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+    #canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .readout { margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .card {
+      background: #222;
+      border-radius: 10px;
+      padding: 12px;
+      text-align: center;
+    }
+    .card .label { font-size: 0.75rem; color: #999; text-transform: uppercase; letter-spacing: 0.05em; }
+    .card .value { font-size: 1.5rem; font-weight: bold; margin-top: 4px; }
+    .card .value small { font-size: 0.8rem; font-weight: normal; color: #aaa; }
+    #statusCard { grid-column: 1 / -1; }
+    #statusMsg { font-size: 1rem; font-weight: normal; }
+    .ok { color: #4caf50; }
+    .warn { color: #ffb74d; }
+    .err { color: #ef5350; }
+    #errorBox {
+      display: none;
+      margin-top: 12px;
+      background: #3a1a1a;
+      border: 1px solid #ef5350;
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 0.85rem;
+      white-space: pre-wrap;
+    }
+    .note { margin-top: 16px; font-size: 0.75rem; color: #666; }
+  </style>
+</head>
+<body>
+  <h1>DeFrost Movement Engine Test</h1>
+  <p class="subtitle">Temporary developer page — not the patient-facing app. Angles are estimates only.</p>
+
+  <div class="controls">
+    <button id="startBtn">Start Camera</button>
+    <button id="stopBtn" disabled>Stop Camera</button>
+  </div>
+
+  <div class="side-toggle">
+    <label id="leftLabel" class="selected"><input type="radio" name="side" value="left" checked>Left shoulder</label>
+    <label id="rightLabel"><input type="radio" name="side" value="right">Right shoulder</label>
+  </div>
+
+  <div id="videoWrap">
+    <video id="video" playsinline muted></video>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <div class="readout">
+    <div class="card">
+      <div class="label">Estimated angle</div>
+      <div class="value" id="angleValue">—<small> deg</small></div>
+    </div>
+    <div class="card">
+      <div class="label">Frame rate</div>
+      <div class="value" id="fpsValue">—<small> fps</small></div>
+    </div>
+    <div class="card" id="statusCard">
+      <div class="label">Tracking status</div>
+      <div class="value" id="statusMsg">Idle</div>
+    </div>
+  </div>
+
+  <div id="errorBox"></div>
+
+  <p class="note">
+    Stand 1.5–2.5 m from the camera with your whole upper body in frame.
+    Raise your arm slowly to horizontal — the angle should read ≈90°.
+  </p>
+
+  <script type="module">
+    import {
+      openCamera,
+      PoseDetectionEngine,
+      MovementEngine,
+      MovementLoop,
+      drawSkeleton,
+      teardownCameraSession,
+    } from '../src/movement/index.ts';
+
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const angleValue = document.getElementById('angleValue');
+    const fpsValue = document.getElementById('fpsValue');
+    const statusMsg = document.getElementById('statusMsg');
+    const errorBox = document.getElementById('errorBox');
+    const sideLabels = { left: document.getElementById('leftLabel'), right: document.getElementById('rightLabel') };
+
+    let pose = null;
+    let camera = null;
+    let loop = null;
+    let engine = null;
+    let currentSide = 'left';
+
+    // Frame-rate indicator: exponential moving average of frame intervals.
+    let fps = 0;
+    let lastFrameTime = 0;
+
+    function showError(message) {
+      errorBox.textContent = message;
+      errorBox.style.display = 'block';
+    }
+    function clearError() {
+      errorBox.style.display = 'none';
+    }
+    function setStatus(text, cls) {
+      statusMsg.textContent = text;
+      statusMsg.className = 'value ' + cls;
+    }
+
+    document.querySelectorAll('input[name=side]').forEach((radio) => {
+      radio.addEventListener('change', () => {
+        currentSide = radio.value;
+        sideLabels.left.classList.toggle('selected', currentSide === 'left');
+        sideLabels.right.classList.toggle('selected', currentSide === 'right');
+        // Rebuild the engine with the new side if a session is live.
+        if (engine) {
+          const wasRunning = engine.sessionStatus === 'running';
+          engine.stop();
+          engine = new MovementEngine({
+            patientId: 'test-patient',
+            shoulderSide: currentSide,
+            prescribedTargetDeg: 45,
+          });
+          if (wasRunning) engine.start();
+        }
+      });
+    });
+
+    startBtn.addEventListener('click', async () => {
+      startBtn.disabled = true;
+      clearError();
+      setStatus('Starting camera…', 'warn');
+      try {
+        pose = new PoseDetectionEngine();
+        await pose.init();
+        camera = await openCamera(video);
+        resizeCanvas();
+        engine = new MovementEngine({
+          patientId: 'test-patient',
+          shoulderSide: currentSide,
+          prescribedTargetDeg: 45,
+        });
+        engine.start();
+        loop = new MovementLoop({
+          video,
+          pose,
+          camera,
+          movement: engine,
+          onObservation: (obs, landmarks) => {
+            updateFps();
+            // 1. Angle readout
+            if (obs.angle) {
+              angleValue.innerHTML = obs.angle.valueDeg.toFixed(0) + '<small> deg (estimate)</small>';
+            } else {
+              angleValue.innerHTML = '—<small> deg</small>';
+            }
+            // 2. Visibility status
+            const s = obs.tracking.status;
+            if (s === 'ok') setStatus('Camera positioning is ready.', 'ok');
+            else if (s === 'no-person') setStatus('No person detected.', 'warn');
+            else if (s === 'landmarks-not-visible') setStatus('Please ensure your shoulder and arm are visible.', 'warn');
+            else setStatus(s, 'warn');
+            // 3. Skeleton overlay
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawSkeleton(ctx, landmarks, { mirrored: true });
+          },
+        });
+        loop.start();
+        stopBtn.disabled = false;
+        setStatus('Camera positioning is ready.', 'ok');
+      } catch (err) {
+        const detail = err?.code ? `(${err.code}) ` : '';
+        showError(`${detail}${err?.message ?? String(err)}`);
+        setStatus('Error', 'err');
+        // Full cleanup on any failure: no leaked camera or MediaPipe state.
+        teardownCameraSession(loop, pose, camera);
+        loop = null; pose = null; camera = null;
+        startBtn.disabled = false;
+      }
+    });
+
+    stopBtn.addEventListener('click', () => {
+      teardownCameraSession(loop, pose, camera);
+      loop = null; pose = null; camera = null;
+      video.srcObject = null;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      angleValue.innerHTML = '—<small> deg</small>';
+      stopBtn.disabled = true;
+      startBtn.disabled = false;
+      setStatus('Stopped', 'ok');
+    });
+
+    function resizeCanvas() {
+      // Match canvas backing store to the displayed video box so the
+      // overlay lines up with the mirrored preview.
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.round(rect.width * devicePixelRatio);
+      canvas.height = Math.round(rect.height * devicePixelRatio);
+    }
+    window.addEventListener('resize', () => {
+      if (camera) resizeCanvas();
+    });
+
+    function updateFps() {
+      const now = performance.now();
+      if (lastFrameTime > 0) {
+        const inst = 1000 / (now - lastFrameTime);
+        fps = fps === 0 ? inst : fps * 0.9 + inst * 0.1;
+        fpsValue.innerHTML = fps.toFixed(0) + '<small> fps</small>';
+      }
+      lastFrameTime = now;
+    }
+  </script>
+</body>
+</html>

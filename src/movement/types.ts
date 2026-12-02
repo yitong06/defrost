@@ -87,3 +87,15 @@ export const DEFAULT_TRACKING_CONFIG: TrackingConfig = {
   visibilityThreshold: 0.5,
   smoothingWindow: 5,
 };
+
+/**
+ * Normalised visibility score for a landmark. Missing, undefined or
+ * non-finite values are unreliable and treated as 0 by every consumer
+ * (visibility gate, renderer, engine) so handling stays consistent.
+ */
+export function landmarkVisibilityScore(landmark: Landmark | undefined): number {
+  if (!landmark) return 0;
+  const v = landmark.visibility;
+  if (v === undefined || v === null || !Number.isFinite(v)) return 0;
+  return v;
+}

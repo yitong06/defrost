@@ -7,7 +7,7 @@
  * not line up with the patient.
  */
 
-import { Landmark, POSE_LANDMARKS } from './types';
+import { Landmark, landmarkVisibilityScore, POSE_LANDMARKS } from './types';
 
 export interface SkeletonRenderOptions {
   /** Mirror horizontally (front/selfie camera displays). */
@@ -72,8 +72,10 @@ export function drawSkeleton(
   };
   const { width, height } = ctx.canvas;
 
+  // Same normalisation as the visibility gate: missing/non-finite
+  // visibility means the landmark is unreliable and is not drawn.
   const visible = (lm: Landmark | undefined) =>
-    lm !== undefined && (lm.visibility ?? 1) >= visibilityThreshold;
+    landmarkVisibilityScore(lm) >= visibilityThreshold;
 
   ctx.strokeStyle = opt.lineColor;
   ctx.lineWidth = opt.lineWidth;

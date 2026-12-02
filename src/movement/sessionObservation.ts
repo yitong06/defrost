@@ -78,8 +78,18 @@ export class MovementEngine {
    * Process one frame of landmarks and produce the observation record.
    * Returns null while paused, stopped or idle: no data is recorded until
    * the session is running.
+   *
+   * @param videoWidth/videoHeight  Native video dimensions in pixels;
+   *   required for correct angles across aspect ratios and orientations.
+   *   Invalid (non-positive or non-finite) dimensions yield a null angle
+   *   rather than a distorted measurement.
    */
-  processFrame(landmarks: Landmark[] | null, timestamp: number): MovementObservation | null {
+  processFrame(
+    landmarks: Landmark[] | null,
+    timestamp: number,
+    videoWidth?: number,
+    videoHeight?: number,
+  ): MovementObservation | null {
     if (this.status !== 'running') return null;
 
     const visibility = checkLandmarkVisibility(
@@ -92,7 +102,7 @@ export class MovementEngine {
     if (visibility.quality.visibleLandmarks) {
       const triple = extractLandmarkTriple(landmarks ?? [], this.options.shoulderSide);
       if (triple) {
-        const raw = computeShoulderAngle(triple);
+        const raw = computeShoulderAngle(triple, videoWidth, videoHeight);
         if (raw !== null) {
           angle = {
             valueDeg: this.smoother.push(raw),
