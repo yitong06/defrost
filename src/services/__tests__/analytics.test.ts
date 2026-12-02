@@ -309,12 +309,11 @@ describe('invalid timestamp handling (regression)', () => {
     expect(buildDailyPainTrend([corruptDiary(NaN_MS)])).toEqual([]);
   });
 
-  it('timestamp missing entirely (null serverTimestamp, no timestamp field) is skipped, never dated to today', () => {
-    const noTime = session({ serverMs: NaN_MS });
+  it('session with no serverTimestamp and no startedAt is skipped, never dated to today', () => {
     const entry: WithServerTime<SessionSummaryRecord> = {
-      ...noTime,
+      ...session({ serverMs: NaN_MS }),
       serverTimestamp: null,
-      timestamp: undefined,
+      startedAt: Number.NaN,
     };
     // Must be empty even though "today" (frozen clock) is a valid date —
     // records without a valid timestamp are invalid, not current.
@@ -326,15 +325,43 @@ describe('invalid timestamp handling (regression)', () => {
     });
   });
 
-  it('legitimate client-side timestamp fallback still applies when serverTimestamp is null', () => {
+  it('diary entry with no serverTimestamp and no timestamp is skipped, never dated to today', () => {
+    const entry: WithServerTime<PainDiaryEntry> = {
+      painBefore: 4,
+      painAfter: null,
+      activities: {},
+      stopConditionReported: false,
+      serverTimestamp: null,
+      timestamp: undefined,
+    };
+    expect(buildDailyPainTrend([entry])).toEqual([]);
+  });
+
+  it('legitimate startedAt fallback applies for sessions when serverTimestamp is null', () => {
     const entry: WithServerTime<SessionSummaryRecord> = {
       ...session({ serverMs: dayMs(0), maxMeasuredAngleDeg: 84 }),
       serverTimestamp: null,
-      timestamp: dayMs(0),
+      // startedAt is a real SessionSummaryRecord field, written by the
+      // SessionAggregator at session start — a legitimate write-time fallback.
+      startedAt: dayMs(0),
     };
     const trend = buildDailyAngleTrend([entry]);
     expect(trend).toHaveLength(1);
     expect(trend[0]?.maxMeasuredAngleDeg).toBe(84);
+  });
+
+  it('legitimate timestamp fallback applies for diary entries when serverTimestamp is null', () => {
+    const entry: WithServerTime<PainDiaryEntry> = {
+      painBefore: 3,
+      painAfter: null,
+      activities: {},
+      stopConditionReported: false,
+      serverTimestamp: null,
+      timestamp: dayMs(0), // real PainDiaryEntry client timestamp
+    };
+    const trend = buildDailyPainTrend([entry]);
+    expect(trend).toHaveLength(1);
+    expect(trend[0]?.painBefore).toBe(3);
   });
 });
 
