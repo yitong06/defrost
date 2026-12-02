@@ -78,7 +78,8 @@ service cloud.firestore {
         allow create: if isOwnPatientData()
           && isPainScore(request.resource.data.painBefore)
           && isPainScore(request.resource.data.painAfter)
-          && request.resource.data.activities is map;
+          && request.resource.data.activities is map
+          && request.resource.data.stopConditionReported is bool;
         allow update, delete: if false; // diary history is append-only
       }
     }

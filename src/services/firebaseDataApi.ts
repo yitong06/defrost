@@ -18,23 +18,23 @@ export function createFirebaseDataApi(): DataApi {
         painBefore: entry.painBefore,
         painAfter: null,
         activities: {},
-        note: entry.stopConditionReported ? 'Stop condition reported' : undefined,
+        stopConditionReported: entry.stopConditionReported,
       });
-      // stopConditionReported is also carried on the session summary by the
+      // The stop condition is also carried on the session summary by the
       // camera screen via wasStoppedEarly; no duplicate session write here.
     },
 
     async listPainEntries(): Promise<PainEntry[]> {
       await ensureSignedIn();
       const entries = await getPainDiaryHistory();
-      // Diary entries newest-first; map to the UI shape. Entries written by
-      // PainCheckIn have painAfter === null; painBefore is always present.
+      // Diary entries come back newest-first. Entries written by PainCheckIn
+      // have painAfter === null; painBefore is always present.
       return entries
         .filter((e) => e.painBefore !== null)
         .map((e) => ({
           timestamp: e.serverTimestamp?.toMillis() ?? Date.now(),
           painBefore: e.painBefore as number,
-          stopConditionReported: (e.note ?? '').includes('Stop condition reported'),
+          stopConditionReported: e.stopConditionReported,
         }));
     },
   };

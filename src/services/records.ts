@@ -144,5 +144,7 @@ export interface PainDiaryEntry {
   painBefore: number | null; // 0–10 self-report
   painAfter: number | null;
   activities: Record<string, boolean>; // e.g. { combingHair: true, dressing: false }
+  /** Stop condition / concerning pain reported at check-in time. */
+  stopConditionReported: boolean;
   note?: string;
 }
