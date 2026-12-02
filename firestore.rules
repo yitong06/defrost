@@ -3,6 +3,12 @@ rules_version = '2';
 // Member 3 (Yonghee) — DeFrost Firestore security rules.
 // Patients access ONLY their own subcollections under users/{uid}.
 // No public reads, no unauthenticated access, no other collections exist.
+//
+// Field allow-lists mirror the write shapes in src/services/records.ts and
+// src/movement/types.ts exactly:
+//   reference/current = ReferencePoseRecord + serverCreatedAt
+//   sessions/{id}     = SessionSummaryRecord  + serverTimestamp
+//   painDiary/{id}    = PainDiaryEntry       + serverTimestamp
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -10,7 +16,9 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isOwnPatientData() {
+    // userId is passed explicitly — it is only in scope inside a
+    // users/{userId} match block.
+    function isOwnPatientData(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
 
@@ -22,65 +30,137 @@ service cloud.firestore {
       return (v == null || (isNumber(v) && v >= 0 && v <= 10));
     }
 
+    function isAngleDeg(v) {
+      return isNumber(v) && v >= 0 && v <= 360;
+    }
+
+    // Only serverTimestamp()/serverCreatedAt() sentinel writes are accepted
+    // for the server-time fields; a client cannot forge the value.
+    function isServerTimestampSentinel() {
+      return request.resource.data.serverTimestamp == request.time;
+    }
+
+    function isServerCreatedAtSentinel() {
+      return request.resource.data.serverCreatedAt == request.time;
+    }
+
+    // Exact key set for a brand-new document (resource.data is empty).
+    function newDocHasOnly(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function optionalString(fields, key) {
+      return !(key in request.resource.data) || request.resource.data[key] is string;
+    }
+
+    function isLandmark(l) {
+      return l is map
+        && l.keys().hasOnly(['x', 'y', 'z', 'visibility'])
+        && l.x is number
+        && l.y is number
+        && l.z is number
+        && l.visibility is number
+        && l.visibility >= 0
+        && l.visibility <= 1;
+    }
+
+    // Rules cannot loop over list elements; validate size plus a sample of
+    // the first and last elements (the engine always emits uniform landmarks).
+    function validLandmarks() {
+      return request.resource.data.landmarks is list
+        && request.resource.data.landmarks.size() > 0
+        && request.resource.data.landmarks.size() <= 33
+        && isLandmark(request.resource.data.landmarks[0])
+        && isLandmark(request.resource.data.landmarks[request.resource.data.landmarks.size() - 1]);
+    }
+
     match /users/{userId} {
       allow read, write: if false; // container doc itself unused
 
-      // Active movement reference — replaceable single document.
+      // Single active movement reference — replaceable, deletable by owner.
       match /reference/{docId} {
-        allow read: if isOwnPatientData();
-        allow create, update: if isOwnPatientData()
-          && request.resource.data.landmarks is list
-          && request.resource.data.landmarks.size() > 0
+        allow read: if isOwnPatientData(userId) && docId == 'current';
+        allow create, update: if isOwnPatientData(userId)
+          && docId == 'current'
+          && newDocHasOnly([
+            'patientId', 'shoulderSide', 'landmarks',
+            'videoWidth', 'videoHeight', 'referenceAngleDeg',
+            'baselineAngle', 'prescribedTargetDeg',
+            'reportedApproval', 'recordedAt', 'serverCreatedAt',
+          ])
+          && request.resource.data.patientId is string
+          && request.resource.data.patientId == userId
+          && request.resource.data.shoulderSide in ['left', 'right']
+          && validLandmarks()
           && request.resource.data.videoWidth is number
           && request.resource.data.videoWidth > 0
           && request.resource.data.videoHeight is number
           && request.resource.data.videoHeight > 0
-          && request.resource.data.referenceAngleDeg is number
-          && request.resource.data.referenceAngleDeg >= 0
-          && request.resource.data.referenceAngleDeg <= 360
-          && request.resource.data.baselineAngle is number
-          && request.resource.data.baselineAngle >= 0
-          && request.resource.data.baselineAngle <= 360
-          && request.resource.data.prescribedTargetDeg is number
-          && request.resource.data.prescribedTargetDeg >= 0
-          && request.resource.data.prescribedTargetDeg <= 360
-          && request.resource.data.recordedAt is number;
+          && isAngleDeg(request.resource.data.referenceAngleDeg)
+          && isAngleDeg(request.resource.data.baselineAngle)
+          && isAngleDeg(request.resource.data.prescribedTargetDeg)
+          && request.resource.data.recordedAt is number
+          && request.resource.data.reportedApproval is map
+          && request.resource.data.reportedApproval.keys().hasOnly(['approved', 'note'])
+          && request.resource.data.reportedApproval.approved is bool
+          && optionalString(request.resource.data.reportedApproval, 'note')
+          && isServerCreatedAtSentinel();
+        // The reference may be withdrawn by its owner (privacy); re-create
+        // is always possible via `create` above.
+        allow delete: if isOwnPatientData(userId) && docId == 'current';
       }
 
       // One aggregated summary per completed session.
       match /sessions/{sessionId} {
-        allow read: if isOwnPatientData();
-        allow create: if isOwnPatientData()
+        allow read: if isOwnPatientData(userId);
+        allow create: if isOwnPatientData(userId)
+          && newDocHasOnly([
+            'sessionId', 'shoulderSide', 'maxMeasuredAngleDeg',
+            'baselineAngle', 'prescribedTargetDeg', 'pauseCount',
+            'wasStoppedEarly', 'startedAt', 'endedAt', 'durationSec',
+            'validFrameRatio', 'serverTimestamp',
+          ])
           && request.resource.data.sessionId is string
+          && request.resource.data.sessionId.size() > 0
+          && request.resource.data.sessionId.size() <= 128
+          && request.resource.data.shoulderSide in ['left', 'right']
           && (request.resource.data.maxMeasuredAngleDeg == null
-              || (request.resource.data.maxMeasuredAngleDeg is number
-                  && request.resource.data.maxMeasuredAngleDeg >= 0
-                  && request.resource.data.maxMeasuredAngleDeg <= 360))
-          && request.resource.data.baselineAngle is number
-          && request.resource.data.prescribedTargetDeg is number
+              || isAngleDeg(request.resource.data.maxMeasuredAngleDeg))
+          && isAngleDeg(request.resource.data.baselineAngle)
+          && isAngleDeg(request.resource.data.prescribedTargetDeg)
           && request.resource.data.pauseCount is number
           && request.resource.data.pauseCount >= 0
           && request.resource.data.wasStoppedEarly is bool
           && request.resource.data.startedAt is number
           && request.resource.data.endedAt is number
+          && request.resource.data.endedAt >= request.resource.data.startedAt
           && request.resource.data.durationSec is number
           && request.resource.data.durationSec >= 0
           && (request.resource.data.validFrameRatio == null
-              || (request.resource.data.validFrameRatio is number
+              || (isNumber(request.resource.data.validFrameRatio)
                   && request.resource.data.validFrameRatio >= 0
-                  && request.resource.data.validFrameRatio <= 1));
-        allow update, delete: if false; // session history is append-only
+                  && request.resource.data.validFrameRatio <= 1))
+          && isServerTimestampSentinel();
+        allow delete: if isOwnPatientData(userId); // owner privacy deletion
+        allow update: if false; // session history is immutable
       }
 
-      // Pain diary + daily activity check-ins.
+      // Pain diary + daily-life activity check-ins.
       match /painDiary/{entryId} {
-        allow read: if isOwnPatientData();
-        allow create: if isOwnPatientData()
+        allow read: if isOwnPatientData(userId);
+        allow create: if isOwnPatientData(userId)
+          && newDocHasOnly([
+            'painBefore', 'painAfter', 'activities',
+            'stopConditionReported', 'note', 'serverTimestamp',
+          ])
           && isPainScore(request.resource.data.painBefore)
           && isPainScore(request.resource.data.painAfter)
           && request.resource.data.activities is map
-          && request.resource.data.stopConditionReported is bool;
-        allow update, delete: if false; // diary history is append-only
+          && request.resource.data.stopConditionReported is bool
+          && optionalString(request.resource.data, 'note')
+          && isServerTimestampSentinel();
+        allow delete: if isOwnPatientData(userId); // owner privacy deletion
+        allow update: if false; // diary history is immutable
       }
     }
 
