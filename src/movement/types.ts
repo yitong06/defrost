@@ -61,6 +61,46 @@ export interface AngleMeasurement {
   timestamp: number;
 }
 
+// Reference pose (contract with Member 3) -------------------------------
+
+/**
+ * Patient-reported professional approval of a reference pose.
+ * Reported by the patient; the application never claims to have
+ * independently verified physiotherapist approval.
+ */
+export interface ReportedApproval {
+  approved: boolean;
+  note?: string;
+}
+
+/**
+ * A recorded, personalised static reference pose ("Follow Yourself").
+ * The stored form is serialisable (plain numbers/strings/booleans only)
+ * so it maps directly to Yonghee's `ReferencePoseRecord` Firestore shape.
+ *
+ * Landmarks are stored RAW (MediaPipe normalised coordinates) together with
+ * the video dimensions at capture time; torso-relative normalisation is
+ * computed on load by ghostOverlay.ts, never stored. Raw camera footage
+ * is never recorded.
+ */
+export interface ReferencePoseRecord {
+  patientId: string;
+  shoulderSide: ShoulderSide;
+  landmarks: Landmark[];
+  /** Video dimensions at capture time, for aspect-correct scaling. */
+  videoWidth: number;
+  videoHeight: number;
+  /** Estimated angle of the recorded reference pose (degrees). */
+  referenceAngleDeg: number;
+  /** Initial recorded movement ability (degrees). */
+  baselineAngle: number;
+  /** Human-entered target per professional instruction (degrees). */
+  prescribedTargetDeg: number;
+  reportedApproval: ReportedApproval;
+  /** Epoch ms when the reference was captured. */
+  recordedAt: number;
+}
+
 // Session observation (contract with Member 3) ------------------------------
 
 export type SessionStatus = 'idle' | 'running' | 'paused' | 'stopped';

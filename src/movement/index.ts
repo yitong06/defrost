@@ -7,6 +7,8 @@ export type {
   SessionStatus,
   MovementObservation,
   TrackingConfig,
+  ReferencePoseRecord,
+  ReportedApproval,
 } from './types';
 export {
   DEFAULT_TRACKING_CONFIG,
@@ -24,9 +26,35 @@ export {
   measureShoulderAngle,
 } from './shoulderAngle';
 export { checkLandmarkVisibility, isTrackingUsable } from './landmarkVisibility';
-export type { VisibilityResult } from './landmarkVisibility';
 export { drawSkeleton, toCanvasPoint } from './skeletonRenderer';
 export type { SkeletonRenderOptions } from './skeletonRenderer';
 export { MovementEngine } from './sessionObservation';
 export type { MovementEngineOptions } from './sessionObservation';
 export { MovementLoop, teardownCameraSession } from './movementLoop';
+export {
+  captureReference,
+  reRecordReference,
+  withApproval,
+  validateReference,
+  serialiseReference,
+  parseReference,
+} from './referenceRecording';
+export type {
+  ReferenceCaptureResult,
+  ReferenceCaptureOptions,
+  ReferenceRejectionReason,
+} from './referenceRecording';
+export {
+  normaliseSkeleton,
+  alignToLive,
+  computeGhostPoints,
+  drawGhostSkeleton,
+  DEFAULT_GHOST_OPTIONS,
+  GHOST_BONES,
+} from './ghostOverlay';
+export type {
+  NormalisedSkeleton,
+  GhostRenderOptions,
+} from './ghostOverlay';
+export { buildMovementComparison } from './movementComparison';
+export type { MovementComparison } from './movementComparison';

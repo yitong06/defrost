@@ -62,6 +62,41 @@
       white-space: pre-wrap;
     }
     .note { margin-top: 16px; font-size: 0.75rem; color: #666; }
+    .section {
+      margin-top: 20px;
+      border-top: 1px solid #333;
+      padding-top: 12px;
+    }
+    .section h2 { font-size: 0.9rem; margin-bottom: 8px; color: #9fd8ff; }
+    .ref-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+    .ref-controls button { min-width: 110px; font-size: 0.9rem; padding: 10px 12px; }
+    #captureRefBtn { background: #1565c0; color: #fff; }
+    #rerecordRefBtn { background: #0288d1; color: #fff; }
+    #clearRefBtn { background: #616161; color: #fff; }
+    #ghostToggle { background: #37474f; color: #fff; }
+    #ghostToggle.on { background: #00695c; }
+    .ref-info {
+      margin-top: 10px;
+      font-size: 0.8rem;
+      color: #aaa;
+      background: #1a1a1a;
+      border-radius: 8px;
+      padding: 10px;
+      line-height: 1.6;
+    }
+    .ref-info b { color: #eee; }
+    .dev-data {
+      margin-top: 8px;
+      font-size: 0.75rem;
+      color: #b71c1c;
+      background: #2a1111;
+      border-radius: 6px;
+      padding: 8px;
+    }
+    .angle-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; }
+    .angle-grid .card { text-align: left; }
+    .angle-grid .value { font-size: 1.2rem; }
+    .diff { color: #9fd8ff; }
   </style>
 </head>
 <body>
@@ -100,6 +135,44 @@
 
   <div id="errorBox"></div>
 
+  <div class="section">
+    <h2>Reference Pose (Follow Yourself) — dev testing</h2>
+    <div class="ref-controls">
+      <button id="captureRefBtn">Capture Reference</button>
+      <button id="rerecordRefBtn">Re-record</button>
+      <button id="clearRefBtn">Clear</button>
+      <button id="ghostToggle" class="on">Ghost: ON</button>
+    </div>
+    <div class="angle-grid">
+      <div class="card">
+        <div class="label">Baseline angle</div>
+        <div class="value" id="baselineValue">—<small> deg</small></div>
+      </div>
+      <div class="card">
+        <div class="label">Prescribed target</div>
+        <div class="value" id="targetValue">—<small> deg</small></div>
+      </div>
+      <div class="card">
+        <div class="label">Saved reference angle</div>
+        <div class="value" id="refAngleValue">—<small> deg</small></div>
+      </div>
+      <div class="card">
+        <div class="label">Current − reference</div>
+        <div class="value diff" id="diffValue">—<small> deg</small></div>
+      </div>
+    </div>
+    <div class="ref-info" id="refInfo">No reference recorded.</div>
+    <div class="dev-data">
+      DEV TESTING DATA: baseline (40°) and prescribed target (45°) are example
+      values, NOT real patient data or professional prescriptions. The approval
+      control below is for development testing only.
+    </div>
+    <div class="ref-controls" style="margin-top:8px">
+      <button id="approveBtn">Mark Approved (dev)</button>
+      <button id="unapproveBtn">Mark Unapproved (dev)</button>
+    </div>
+  </div>
+
   <p class="note">
     Stand 1.5–2.5 m from the camera with your whole upper body in frame.
     Raise your arm slowly to horizontal — the angle should read ≈90°.
@@ -113,6 +186,12 @@
       MovementLoop,
       drawSkeleton,
       teardownCameraSession,
+      captureReference,
+      reRecordReference,
+      withApproval,
+      computeGhostPoints,
+      drawGhostSkeleton,
+      buildMovementComparison,
     } from '../src/movement/index.ts';
 
     const startBtn = document.getElementById('startBtn');
@@ -131,6 +210,33 @@
     let loop = null;
     let engine = null;
     let currentSide = 'left';
+
+    // Reference state (DEV TESTING: in the real app this lives in Firebase
+    // via Yonghee's saveReferencePose/getActiveReference; the sandbox keeps
+    // it in memory only, so it resets on page reload).
+    let reference = null;
+    let ghostVisible = true;
+
+    // DEV TESTING example values — clearly not real clinical data.
+    const DEV_BASELINE = 40;
+    const DEV_TARGET = 45;
+
+    const captureBtn = document.getElementById('captureRefBtn');
+    const rerecordBtn = document.getElementById('rerecordRefBtn');
+    const clearRefBtn = document.getElementById('clearRefBtn');
+    const ghostToggle = document.getElementById('ghostToggle');
+    const approveBtn = document.getElementById('approveBtn');
+    const unapproveBtn = document.getElementById('unapproveBtn');
+    const baselineValue = document.getElementById('baselineValue');
+    const targetValue = document.getElementById('targetValue');
+    const refAngleValue = document.getElementById('refAngleValue');
+    const diffValue = document.getElementById('diffValue');
+    const refInfo = document.getElementById('refInfo');
+
+    // The last frame's landmarks/observation, used by capture when the
+    // camera is running (capture uses the CURRENT live frame).
+    let lastLandmarks = null;
+    let lastObservation = null;
 
     // Frame-rate indicator: exponential moving average of frame intervals.
     let fps = 0;
@@ -189,6 +295,8 @@
           movement: engine,
           onObservation: (obs, landmarks) => {
             updateFps();
+            lastLandmarks = landmarks;
+            lastObservation = obs;
             // 1. Angle readout
             if (obs.angle) {
               angleValue.innerHTML = obs.angle.valueDeg.toFixed(0) + '<small> deg (estimate)</small>';
@@ -201,9 +309,33 @@
             else if (s === 'no-person') setStatus('No person detected.', 'warn');
             else if (s === 'landmarks-not-visible') setStatus('Please ensure your shoulder and arm are visible.', 'warn');
             else setStatus(s, 'warn');
-            // 3. Skeleton overlay
+            // 3. Skeleton overlay + ghost
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             drawSkeleton(ctx, landmarks, { mirrored: true });
+            if (ghostVisible && reference) {
+              const ghost = computeGhostPoints(
+                reference,
+                landmarks,
+                video.videoWidth,
+                video.videoHeight,
+                canvas.width,
+                canvas.height,
+                true, // mirrored front camera
+              );
+              // Ghost is hidden automatically when tracking is lost
+              // (computeGhostPoints returns null).
+              drawGhostSkeleton(ctx, ghost, reference.landmarks);
+            }
+            // 4. Comparison readouts (current vs reference/target)
+            const comparison = buildMovementComparison(obs.angle, reference, obs.tracking);
+            if (comparison.referenceAvailable) {
+              baselineValue.innerHTML = comparison.baselineAngleDeg.toFixed(0) + '<small> deg (baseline)</small>';
+              targetValue.innerHTML = comparison.prescribedTargetDeg.toFixed(0) + '<small> deg (target)</small>';
+              refAngleValue.innerHTML = comparison.referenceAngleDeg.toFixed(0) + '<small> deg (ref)</small>';
+              diffValue.innerHTML = comparison.differenceFromReferenceDeg !== null
+                ? comparison.differenceFromReferenceDeg.toFixed(0) + '<small> deg (observed)</small>'
+                : '—<small> deg</small>';
+            }
           },
         });
         loop.start();
@@ -220,10 +352,119 @@
       }
     });
 
+    // --- Reference pose controls (dev testing) --------------------------
+
+    function referenceOptions() {
+      return {
+        patientId: 'dev-test-patient',
+        shoulderSide: currentSide,
+        baselineAngle: DEV_BASELINE,
+        prescribedTargetDeg: DEV_TARGET,
+      };
+    }
+
+    function showRefInfo(result) {
+      if (!reference) {
+        refInfo.innerHTML = 'No reference recorded.';
+        return;
+      }
+      const a = reference.reportedApproval.approved;
+      refInfo.innerHTML =
+        `Reference: <b>${reference.shoulderSide}</b> side, angle <b>${reference.referenceAngleDeg.toFixed(0)}°</b>, ` +
+        `captured ${new Date(reference.recordedAt).toLocaleTimeString()} ` +
+        `on ${reference.videoWidth}×${reference.videoHeight} frame.<br>` +
+        `Approval: <b>${a ? 'patient-reported APPROVED (dev)' : 'unapproved (dev)'}</b>` +
+        (reference.reportedApproval.note ? ` — ${reference.reportedApproval.note}` : '');
+    }
+
+    captureBtn.addEventListener('click', () => {
+      if (!camera) {
+        showError('Start the camera before capturing a reference.');
+        return;
+      }
+      if (!lastLandmarks) {
+        showError('No pose detected yet — wait for tracking, then capture.');
+        return;
+      }
+      const result = captureReference(
+        lastLandmarks,
+        Date.now(),
+        video.videoWidth,
+        video.videoHeight,
+        referenceOptions(),
+      );
+      if (result.ok) {
+        reference = result.reference;
+        clearError();
+      } else {
+        showError(`Reference capture rejected (${result.reason}). ${result.tracking.userMessage ?? ''}`);
+      }
+      showRefInfo();
+    });
+
+    rerecordBtn.addEventListener('click', () => {
+      if (!camera || !lastLandmarks) {
+        showError('Start the camera and wait for tracking before re-recording.');
+        return;
+      }
+      // On failure the existing reference is preserved (module guarantee);
+      // on success we swap in the new one.
+      const result = reRecordReference(
+        reference,
+        lastLandmarks,
+        Date.now(),
+        video.videoWidth,
+        video.videoHeight,
+        referenceOptions(),
+      );
+      if (result.ok) {
+        reference = result.reference;
+        clearError();
+      } else {
+        showError(`Re-record rejected (${result.reason}) — existing reference preserved. ${result.tracking.userMessage ?? ''}`);
+      }
+      showRefInfo();
+    });
+
+    clearRefBtn.addEventListener('click', () => {
+      reference = null;
+      baselineValue.innerHTML = '—<small> deg</small>';
+      targetValue.innerHTML = '—<small> deg</small>';
+      refAngleValue.innerHTML = '—<small> deg</small>';
+      diffValue.innerHTML = '—<small> deg</small>';
+      showRefInfo();
+    });
+
+    ghostToggle.addEventListener('click', () => {
+      ghostVisible = !ghostVisible;
+      ghostToggle.textContent = ghostVisible ? 'Ghost: ON' : 'Ghost: OFF';
+      ghostToggle.classList.toggle('on', ghostVisible);
+    });
+
+    approveBtn.addEventListener('click', () => {
+      if (!reference) return;
+      // DEV TESTING approval only — patient-reported in the real app.
+      reference = withApproval(reference, {
+        approved: true,
+        note: 'dev-testing approval',
+      });
+      showRefInfo();
+    });
+
+    unapproveBtn.addEventListener('click', () => {
+      if (!reference) return;
+      reference = withApproval(reference, { approved: false });
+      showRefInfo();
+    });
+
+    // ----------------------------------------------------------------------
+
     stopBtn.addEventListener('click', () => {
       teardownCameraSession(loop, pose, camera);
       loop = null; pose = null; camera = null;
       video.srcObject = null;
+      lastLandmarks = null;
+      lastObservation = null;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       angleValue.innerHTML = '—<small> deg</small>';
       stopBtn.disabled = true;
