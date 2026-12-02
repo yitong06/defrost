@@ -5,7 +5,7 @@ import { DataApiProvider } from './DataApiContext';
 import { Home } from './screens/Home';
 import { PainCheckIn } from './screens/PainCheckIn';
 import { Pause } from './screens/Pause';
-import { CameraPlaceholder } from './screens/CameraPlaceholder';
+import { CameraScreen } from './screens/CameraScreen';
 import { PainDiary } from './screens/PainDiary';
 import { ComingSoon } from './screens/ComingSoon';
 
@@ -35,7 +35,7 @@ export default function App() {
         )}
         {route === 'pause' && <Pause onBackToHome={() => setRoute('home')} />}
         {route === 'camera-placeholder' && (
-          <CameraPlaceholder onBack={() => setRoute('home')} />
+          <CameraScreen reference={null} onBackToHome={() => setRoute('home')} />
         )}
         {route === 'pain-diary' && <PainDiary />}
         {route === 'coming-soon' && (
