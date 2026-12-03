@@ -40,6 +40,43 @@ export const DEFAULT_POSE_CONFIG: PoseDetectionConfig = {
 };
 
 /**
+ * Named BlazePose GHUM model variants for development benchmarking (H).
+ * The PRODUCTION default remains Lite; Full exists only for the
+ * diagnostics page to compare under identical measurement definitions.
+ * URLs verified against the MediaPipe Pose Landmarker docs; both the
+ * legacy GCS pattern and the litert-community Hugging Face mirrors
+ * resolve (the docs now list Hugging Face as canonical).
+ */
+export type PoseModelVariant = 'lite' | 'full';
+
+export interface PoseModelDescriptor {
+  variant: PoseModelVariant;
+  /** Official model name for reports. */
+  modelName: string;
+  modelAssetPath: string;
+}
+
+export const POSE_MODEL_VARIANTS: Record<PoseModelVariant, PoseModelDescriptor> = {
+  lite: {
+    variant: 'lite',
+    modelName: 'BlazePose GHUM Lite (pose_landmarker_lite, float16/1)',
+    modelAssetPath: DEFAULT_POSE_CONFIG.modelAssetPath,
+  },
+  full: {
+    variant: 'full',
+    modelName: 'BlazePose GHUM Full (pose_landmarker_full, float16/1)',
+    modelAssetPath:
+      'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
+  },
+};
+
+/** Config for a named model variant; Lite when unrecognised. */
+export function poseConfigForVariant(variant: PoseModelVariant): PoseDetectionConfig {
+  const descriptor = POSE_MODEL_VARIANTS[variant] ?? POSE_MODEL_VARIANTS.lite;
+  return { ...DEFAULT_POSE_CONFIG, modelAssetPath: descriptor.modelAssetPath };
+}
+
+/**
  * Manages one PoseLandmarker lifecycle: create, use, close.
  * Construction of the landmarker is async (wasm + model download).
  */
