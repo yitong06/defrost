@@ -21,6 +21,9 @@ function beginCapture(reference: ReferencePoseRecord | null) {
     baselineAngle: reference?.baselineAngle ?? measuredBaseline,
     prescribedTargetDeg: target, // human-entered only — never derived
   });
+  // Begin the timeout window at the moment the patient initiates capture,
+  // on the same monotonic clock the frame timestamps use.
+  captureRef.current.start(performance.now());
 }
 
 // In the camera loop's onObservation callback:
@@ -55,11 +58,16 @@ const p = captureRef.current.progress;
   nothing is produced, the existing reference is untouched. This also
   covers "the position is uncomfortable" — the patient never has to
   hold a pose to complete a capture they want to abandon.
-- **Timeout polling**: run a timer (~1 s) that calls
-  `captureRef.current.checkTimeout(performance.now())` while capturing.
-  This fires the timeout even when tracking is completely lost (no
-  frames arriving). On `true`, call `finish()` and show the timeout
-  message.
+- **Initiate and poll the timeout**: when the patient presses Capture,
+  call `captureRef.current.start(performance.now())` — the timeout
+  window then begins at the moment of initiation. Run a timer (~1 s)
+  that calls `captureRef.current.checkTimeout(performance.now())` while
+  capturing. This fires the timeout both when tracking is completely
+  lost (no frames arriving) AND when **zero frames ever arrive** (e.g.
+  the camera never detects the patient). On `true`, call `finish()` and
+  show the timeout message. Use `performance.now()` consistently — the
+  same monotonic clock as the frame timestamps; never mix in
+  `Date.now()`.
 
 ## Hard requirements
 

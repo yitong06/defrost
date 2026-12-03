@@ -129,7 +129,7 @@
     let pose = null, camera = null, loop = null;
     let recorder = null, guide = null;
     let stationaryActive = false;
-    let modelLoadCount = 0; // 1st load = cold (download), later = cached
+    let modelLoadCount = 0; // 1st = first load this page session, later = subsequent
     let lastReport = null;
     let cameraInitMs = null, modelInitMs = null, modelLoadMode = null;
     let side = 'left'; // diagnostics default; landmarks shown for this side
@@ -206,9 +206,13 @@
         const t1 = performance.now();
         await pose.init();
         modelInitMs = performance.now() - t1;
-        // Cold start (model downloaded) vs cached loading: the first load
-        // in this browser session includes the download; disclose which.
-        modelLoadMode = modelLoadCount === 1 ? 'cold (first load this session)' : 'cached';
+        // Load-mode label (TERMINOLOGY NOTE: this reflects only the order
+        // within this page session — the first load MAY be served from the
+        // browser cache; actual network behaviour is not measured here).
+        modelLoadMode =
+          modelLoadCount === 1
+            ? 'first load in page session'
+            : 'subsequent load in page session';
 
         // Aspect-correct canvas (same layout contract as cv-test).
         canvas.width = video.videoWidth;

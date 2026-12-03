@@ -260,8 +260,11 @@ export const METRIC_DEFINITIONS: Record<string, string> = {
     'stationary measurement period only.',
   cameraInitMs: 'Wall-clock ms around getUserMedia + video.play().',
   modelInitMs:
-    'Wall-clock ms around MediaPipe landmarker creation (includes model download). ' +
-    'Cold start (first download) differs from cached loading — record both where practical.',
+    'Wall-clock ms around MediaPipe landmarker creation. The first load in a ' +
+    'page session may include a network download OR be served from the browser ' +
+    'cache — actual cache/network behaviour is not measured. Record both first ' +
+    'and subsequent in-page loads where practical; label them as such (not ' +
+    '"cold"/"cached").',
 };
 
 /** JSON export of a finished report (no images, no identifiers). */

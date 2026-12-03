@@ -357,6 +357,37 @@ describe('regression: timeout during prolonged tracking loss (review checkpoint)
     expect(capture.checkTimeout(999999)).toBe(false); // finished, settled
   });
 
+  it('regression (PR checkpoint): zero arriving frames cannot wait forever', () => {
+    // The reported gap: checkTimeout was inert before the first frame, so
+    // a capture initiated with NO camera observations ever arriving would
+    // hang indefinitely. start() anchors the timeout to initiation.
+    const capture = new StableReferenceCapture(OPTIONS, { timeoutMs: 5000 });
+    capture.start(1000); // patient presses Capture at t=1000
+    // No frames arrive at all. The caller polls:
+    expect(capture.checkTimeout(4000)).toBe(false); // 3 s in: not yet
+    expect(capture.checkTimeout(7000)).toBe(true); // 6 s in: fired
+    const result = capture.finish();
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe('timeout');
+    expect(result.timedOut).toBe(true);
+  });
+
+  it('start() anchors at most once; later start() calls do not reset it', () => {
+    const capture = new StableReferenceCapture(OPTIONS, { timeoutMs: 5000 });
+    capture.start(1000);
+    capture.start(3000); // no-op: initiation is fixed
+    expect(capture.checkTimeout(6100)).toBe(true); // anchored at 1000
+  });
+
+  it('without start(), the first fed frame remains the anchor (compatibility)', () => {
+    const capture = new StableReferenceCapture(OPTIONS, { timeoutMs: 5000 });
+    // No start() call — legacy behaviour: timeout from first frame.
+    expect(capture.checkTimeout(100000)).toBe(false); // nothing fed yet
+    capture.feed(frameAt(5000));
+    expect(capture.checkTimeout(9000)).toBe(false); // 4 s after first frame
+    expect(capture.checkTimeout(11000)).toBe(true); // 6 s after first frame
+  });
+
   it('cancellation remains available throughout, including after timeout', () => {
     const capture = new StableReferenceCapture(OPTIONS, { timeoutMs: 1000 });
     for (let i = 0; i < 5; i++) capture.feed(frameAt(1000 + i * 100));

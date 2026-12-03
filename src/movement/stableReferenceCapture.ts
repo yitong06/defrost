@@ -68,9 +68,11 @@ export interface StableCaptureConfig {
    */
   maxAngleSpreadDeg: number;
   /**
-   * Overall timeout in ms (default 15000). Enforced in TWO ways: on each
-   * fed frame AND via the caller polling checkTimeout() — so prolonged
-   * tracking loss (no new frames at all) still fires the timeout.
+   * Overall timeout in ms (default 15000), measured from capture
+   * initiation (start()) or the first fed frame, whichever the caller
+   * uses. Enforced on each fed frame AND via the caller polling
+   * checkTimeout() — so both prolonged tracking loss AND zero arriving
+   * frames still fire the timeout.
    */
   timeoutMs: number;
   /**
@@ -156,6 +158,8 @@ export class StableReferenceCapture {
   }> = [];
   private invalidFrames = 0;
   private firstFrameTimestamp: number | null = null;
+  /** Capture initiation time (caller's monotonic clock); null until start(). */
+  private captureStartedAt: number | null = null;
   private finished = false;
   private timedOutFlag = false;
 
@@ -165,6 +169,20 @@ export class StableReferenceCapture {
   ) {
     this.options = options;
     this.config = { ...DEFAULT_STABLE_CAPTURE_CONFIG, ...config };
+  }
+
+  /**
+   * Explicitly begin the capture: the timeout window starts NOW on the
+   * caller's monotonic clock (the same clock as frame timestamps). If
+   * start() is never called, the window anchors to the first fed frame
+   * instead (backwards-compatible). Either way, ZERO arriving frames
+   * cannot leave the capture waiting indefinitely — callers polling
+   * checkTimeout() get the timeout from the moment of initiation.
+   */
+  start(now: number): void {
+    if (this.captureStartedAt === null) {
+      this.captureStartedAt = now;
+    }
   }
 
   get isFinished(): boolean {
@@ -283,8 +301,10 @@ export class StableReferenceCapture {
    */
   checkTimeout(now: number): boolean {
     if (this.finished || this.timedOutFlag) return this.timedOutFlag;
-    if (this.firstFrameTimestamp === null) return false;
-    if (now - this.firstFrameTimestamp > this.config.timeoutMs) {
+    // Anchor: explicit capture start if given, otherwise the first frame.
+    const anchor = this.captureStartedAt ?? this.firstFrameTimestamp;
+    if (anchor === null) return false;
+    if (now - anchor > this.config.timeoutMs) {
       this.timedOutFlag = true;
     }
     return this.timedOutFlag;
