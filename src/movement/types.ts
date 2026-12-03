@@ -129,11 +129,33 @@ export interface TrackingConfig {
   visibilityThreshold: number;
   /** Number of consecutive frames over which to smooth the angle. */
   smoothingWindow: number;
+  /**
+   * MediaPipe pose-presence confidence [0,1]: how certain the model must
+   * be that a person is in frame at all. Separate from landmark
+   * visibility — a person can be detected while individual landmarks
+   * (an arm at the frame edge) remain unreliable.
+   */
+  minPosePresenceConfidence: number;
+  /**
+   * MediaPipe tracking confidence [0,1]: how certain the model must be
+   * that the tracked landmarks still match the same person between
+   * frames. Low values cause landmark "identity drift" that reads as
+   * jittery or jumping angles.
+   */
+  minTrackingConfidence: number;
 }
 
 export const DEFAULT_TRACKING_CONFIG: TrackingConfig = {
   visibilityThreshold: 0.5,
   smoothingWindow: 5,
+  // Note: these three values match the MediaPipe Pose Landmarker
+  // defaults. Setting them explicitly does NOT by itself change model
+  // behaviour — it decouples them from the (semantically different)
+  // visibilityThreshold and makes each independently tunable for future
+  // real-camera testing. Whether the reported inconsistent detection is
+  // resolved remains UNCONFIRMED until manual camera testing is done.
+  minPosePresenceConfidence: 0.5,
+  minTrackingConfidence: 0.5,
 };
 
 /**
