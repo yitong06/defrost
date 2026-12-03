@@ -94,6 +94,50 @@ automatically. Angles are estimates from one 2D camera view; movement
 toward/away from the camera under-reads. Never present as clinical
 measurements.
 
+## Positioning guidance (Member 2 integration)
+
+`PositioningGuide` (`positioningGuidance.ts`) converts per-frame
+landmarks into stabilised, actionable patient guidance:
+
+```ts
+const guide = new PositioningGuide(shoulderSide); // default: 3-frame hysteresis
+// in the loop callback:
+const guidance = guide.update(landmarks); // { id, message, isReady }
+```
+
+- Stable ids (`ready`, `no-person`, `move-back`, `too-close`,
+  `face-camera`, `shoulder-not-visible`, `hips-not-visible`,
+  `unavailable`) — style/icon by id; wording is in the module.
+- Hysteresis: a new message must hold ~3 consecutive frames before
+  publication, so single unstable frames cannot flicker the guidance.
+  This affects ONLY the displayed message (see safety below).
+- Guidance is grounded in observable landmark evidence only. It cannot
+  detect lighting or hardware problems and does not claim to.
+
+**Measurement freshness (display guard):** observation angle timestamps
+come from `performance.now()` (set in MovementLoop). Before displaying
+the current angle, gate it with `isMeasurementFresh(obs.angle,
+performance.now())` — never `Date.now()` (different epoch; mixing
+clocks makes everything look stale or future-dated). A null angle is
+never fresh.
+
+**Safety separation (all integrators):** the guidance message and the
+measurement pipeline are independent layers. A stabilised `ready`
+message does NOT make measurements valid: angle gating, ghost hiding
+(`computeGhostPoints` returns null the moment landmarks are lost) and
+session state (`stop()` is terminal — tracking recovery cannot
+auto-resume a pain-stopped session) all key off the real per-frame
+tracking quality, not the displayed guidance. Session start should
+require: `guide.current.isReady && obs.angle !== null &&
+isMeasurementFresh(obs.angle, performance.now()) &&
+obs.tracking.status === 'ok'`.
+
+**Known limitation:** the confidence fields in `TrackingConfig`
+(`minPosePresenceConfidence`, `minTrackingConfidence`) equal the
+MediaPipe defaults. Configuring them explicitly decouples them from the
+visibility threshold for future tuning — it is NOT a confirmed fix for
+the reported inconsistent detection; real-camera testing is pending.
+
 ## Reference recording and storage (Yonghee)
 
 `ReferencePoseRecord`:
@@ -180,14 +224,22 @@ to the summary.
 
 1. On mount: `openCamera(video)` → `await pose.init()` →
    `new MovementEngine(...)` → `engine.start()` →
-   `new MovementLoop({...}).start()`.
+   `new MovementLoop({...}).start()` and `new PositioningGuide(side)`.
 2. Per frame: render `drawSkeleton` (then ghost via
    `computeGhostPoints` + `drawGhostSkeleton`); readouts via
-   `buildMovementComparison(obs.angle, reference, obs.tracking)`.
+   `buildMovementComparison(obs.angle, reference, obs.tracking)` —
+   **pass the actual `obs.tracking`, never a hardcoded
+   `{status: 'ok'}`**, so degraded tracking is reflected in the
+   comparison. Guidance via `guide.update(landmarks)`; angle display
+   gated by `isMeasurementFresh(obs.angle, performance.now())`.
 3. `engine.pause()/resume()/stop()` for session control; a
    `SessionAggregator.record(obs)` per observation;
    `summarise()` + `saveSessionSummary` on session end.
 4. On unmount: `teardownCameraSession(...)` and `aggregator.reset()`.
+5. Reference capture: `captureReference(...)` on the current frame
+   (validates tracking first); confirm dialog; then Yonghee's
+   `saveReferencePose`. Re-record through the same flow — a failed
+   capture returns `ok: false` and the stored reference stays.
 
 ## Safety requirements (all members)
 

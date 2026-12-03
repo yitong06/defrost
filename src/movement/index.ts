@@ -60,3 +60,15 @@ export { buildMovementComparison } from './movementComparison';
 export type { MovementComparison } from './movementComparison';
 export { SessionAggregator } from './sessionAggregation';
 export type { SessionSummary } from './sessionAggregation';
+export {
+  diagnoseFrame,
+  guidanceById,
+  GuidanceStabiliser,
+  PositioningGuide,
+  BOUNDARY_MARGIN,
+} from './positioningGuidance';
+export type {
+  PositioningGuidance,
+  PositioningGuidanceId,
+} from './positioningGuidance';
+export { isMeasurementFresh, MEASUREMENT_FRESHNESS_MS } from './measurementFreshness';

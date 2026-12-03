@@ -79,7 +79,19 @@ export class PoseDetectionEngine {
           },
           runningMode: 'VIDEO',
           numPoses: 1,
-          minPoseDetectionConfidence: DEFAULT_TRACKING_CONFIG.visibilityThreshold,
+          // All three confidence values are set from their own named
+          // TrackingConfig fields, NOT from the landmark visibility
+          // threshold (different quantities). The values equal the
+          // MediaPipe defaults: this is explicit, independently tunable
+          // configuration, not a claimed fix for tracking reliability —
+          // the reported detection problem stays unconfirmed until
+          // real-camera testing.
+          minPoseDetectionConfidence:
+            DEFAULT_TRACKING_CONFIG.minPosePresenceConfidence,
+          minPosePresenceConfidence:
+            DEFAULT_TRACKING_CONFIG.minPosePresenceConfidence,
+          minTrackingConfidence:
+            DEFAULT_TRACKING_CONFIG.minTrackingConfidence,
         });
 
       try {
