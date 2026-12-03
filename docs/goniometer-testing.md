@@ -6,6 +6,22 @@ TECHNICAL testing of the estimation pipeline. It does NOT establish
 clinical effectiveness, and the results must not be presented as
 clinical-grade accuracy.
 
+Begin with **consenting healthy volunteers** (e.g. team members) in
+comfortable positions before involving the intended patient — the
+procedure is the same; only the subject differs. Never push any subject
+past comfortable limits to gather data.
+
+## Model comparison (Lite vs Full)
+
+To compare BlazePose GHUM Lite against Full fairly, run the SAME
+procedure twice per subject/session: once with the diagnostics page set
+to **Lite**, once set to **Full**, on the same device, same camera
+position, same lighting, same observer, same angle set. Record the model
+variant in every row. The `sandbox/diagnostics.html` page shows the
+live estimated angle and its model/delegate context, and its JSON
+export captures the exact configuration — attach or note the export
+with each worksheet.
+
 ## Setup
 
 - Same exercise: standing shoulder abduction, facing the camera.
@@ -37,10 +53,11 @@ patient past comfortable limits to gather data.
 
 ## Recording template
 
-| # | Camera angle (°) | Goniometer (°) | Abs. difference (°) | Tracking quality | Conditions |
-|---|---|---|---|---|---|
-| 1 | | | | ok / not-visible / no-person | |
-| 2 | | | | | |
+| # | Model | Camera angle (°) | Goniometer (°) | Abs. difference (°) | Signed diff (°) | Tracking quality | Conditions |
+|---|---|---|---|---|---|---|---|
+| 1 | lite | | | | | ok / not-visible / no-person | |
+| 2 | lite | | | | | | |
+| 3 | full | | | | | | |
 
 - One row per paired observation, in order.
 - Tracking quality: note if any measurement was taken while tracking
@@ -51,11 +68,22 @@ patient past comfortable limits to gather data.
 
 ## Analysis (after genuine data is collected)
 
+Compute per model variant, over the genuine paired observations:
+
 - Absolute difference per pair: `|camera − goniometer|`.
-- **Mean Absolute Error (MAE)** = average of the absolute differences.
-- Note the largest and smallest differences and whether errors grow at
-  high or low angles (projection error is angle-dependent).
+- Signed difference per pair: `camera − goniometer` (bias direction).
+- **Mean Absolute Error (MAE)** = mean of absolute differences.
+- **Root Mean Squared Error (RMSE)** = sqrt(mean of squared differences).
+- **Mean signed error (bias)** = mean of signed differences.
+- **Maximum absolute error**.
+- **Valid measurement ratio** = paired readings with a camera value /
+  attempted readings (failed readings count against the ratio).
+- **Stationary-pose variability** (σ) from the diagnostics page's
+  stationary segment.
+- Note whether errors grow at high or low angles (projection error is
+  angle-dependent) and whether Lite vs Full differ meaningfully.
 - Do not remove inconvenient readings; report failures as failures.
+- Report the sample size and its limitations explicitly.
 
 ## Documenting limitations
 

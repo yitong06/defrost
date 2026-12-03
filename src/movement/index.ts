@@ -72,3 +72,30 @@ export type {
   PositioningGuidanceId,
 } from './positioningGuidance';
 export { isMeasurementFresh, MEASUREMENT_FRESHNESS_MS } from './measurementFreshness';
+export {
+  DiagnosticsRecorder,
+  samplesToCsv,
+  reportToJson,
+} from './diagnosticsMetrics';
+export type {
+  DiagnosticsSample,
+  DiagnosticsContext,
+  DiagnosticsReport,
+} from './diagnosticsMetrics';
+export {
+  POSE_MODEL_VARIANTS,
+  poseConfigForVariant,
+} from './poseDetection';
+export type {
+  PoseModelVariant,
+  PoseModelDescriptor,
+} from './poseDetection';
+export { StableReferenceCapture } from './stableReferenceCapture';
+export type {
+  CaptureWindowFrame,
+  StableCaptureConfig,
+  StableCaptureProgress,
+  StableCaptureResult,
+  StableCaptureRejection,
+} from './stableReferenceCapture';
+export { DEFAULT_STABLE_CAPTURE_CONFIG } from './stableReferenceCapture';

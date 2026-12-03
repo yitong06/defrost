@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DeFrost Movement Engine — Tracking Diagnostics (DEV ONLY)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: ui-monospace, Consolas, monospace; background: #0d1117; color: #c9d1d9; padding: 16px; max-width: 1100px; margin: 0 auto; }
+    h1 { font-size: 1.05rem; color: #58a6ff; margin-bottom: 2px; }
+    .warn { color: #f0883e; font-size: 0.75rem; margin-bottom: 12px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; align-items: center; }
+    button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #30363d; background: #21262d; color: #c9d1d9; cursor: pointer; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    #startBtn { background: #1f4d2a; }
+    #stopBtn { background: #5a1e1e; }
+    select { font: inherit; padding: 8px; border-radius: 8px; background: #161b22; color: #c9d1d9; border: 1px solid #30363d; }
+    label { font-size: 0.85rem; color: #8b949e; }
+    .layout { display: flex; gap: 16px; align-items: flex-start; }
+    #videoWrap { position: relative; width: 400px; max-width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 3/4; }
+    #video { width: 100%; height: 100%; object-fit: fill; transform: scaleX(-1); }
+    #canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .metrics { flex: 1; min-width: 340px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    td { padding: 4px 8px; border-bottom: 1px solid #21262d; }
+    td.k { color: #8b949e; }
+    td.v { color: #58ffcd; text-align: right; font-weight: bold; }
+    td.v.bad { color: #f0883e; }
+    .section { margin-top: 14px; border-top: 1px solid #21262d; padding-top: 8px; }
+    .section h2 { font-size: 0.8rem; color: #8b949e; text-transform: uppercase; margin-bottom: 6px; }
+    #status { font-size: 0.9rem; padding: 8px; border-radius: 8px; background: #161b22; margin-top: 8px; }
+    #status.ok { color: #3fb950; } #status.bad { color: #f0883e; }
+    .vis-row { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+    .vis-chip { font-size: 0.7rem; padding: 3px 8px; border-radius: 6px; background: #161b22; border: 1px solid #30363d; }
+    .vis-chip.low { border-color: #f0883e; color: #f0883e; }
+    .vis-chip.ok { border-color: #238636; color: #3fb950; }
+  </style>
+</head>
+<body>
+  <h1>DeFrost Tracking Diagnostics</h1>
+  <p class="warn">DEVELOPMENT ONLY — records anonymous performance metrics (no images, no footage, no identifiers). Keep out of the patient website.</p>
+
+  <div class="row">
+    <label for="modelSelect">Model:</label>
+    <select id="modelSelect">
+      <option value="lite" selected>BlazePose GHUM Lite (production default)</option>
+      <option value="full">BlazePose GHUM Full (benchmarking)</option>
+    </select>
+    <button id="startBtn">Start Diagnostic Session</button>
+    <button id="stopBtn" disabled>Stop &amp; Report</button>
+    <button id="stationaryBtn" disabled>Start Stationary Measurement</button>
+    <button id="resetBtn" disabled>Reset</button>
+    <button id="csvBtn" disabled>Export CSV</button>
+    <button id="jsonBtn" disabled>Export JSON</button>
+  </div>
+
+  <div class="layout">
+    <div id="videoWrap">
+      <video id="video" playsinline muted></video>
+      <canvas id="canvas"></canvas>
+    </div>
+
+    <div class="metrics">
+      <table id="metricsTable">
+        <tr><td class="k">Model</td><td class="v" id="mModel">—</td></tr>
+        <tr><td class="k">Active delegate</td><td class="v" id="mDelegate">—</td></tr>
+        <tr><td class="k">Camera resolution</td><td class="v" id="mRes">—</td></tr>
+        <tr><td class="k">Camera init time</td><td class="v" id="mCamInit">—</td></tr>
+        <tr><td class="k">Model init time</td><td class="v" id="mModelInit">—</td></tr>
+        <tr><td class="k">Model load mode</td><td class="v" id="mLoadMode">—</td></tr>
+        <tr><td class="k">Estimated angle</td><td class="v" id="mAngle">—</td></tr>
+        <tr><td class="k">Processed inference FPS</td><td class="v" id="mFps">—</td></tr>
+        <tr><td class="k">Avg / median latency</td><td class="v" id="mLat">—</td></tr>
+        <tr><td class="k">Valid tracking ratio</td><td class="v" id="mRatio">—</td></tr>
+        <tr><td class="k">Tracking losses</td><td class="v" id="mLoss">—</td></tr>
+        <tr><td class="k">Losses / min</td><td class="v" id="mLossRate">—</td></tr>
+        <tr><td class="k">Avg / max recovery</td><td class="v" id="mRec">—</td></tr>
+        <tr><td class="k">Angle σ overall / stationary</td><td class="v" id="mStd">—</td></tr>
+        <tr><td class="k">Angle min / max</td><td class="v" id="mRange">—</td></tr>
+        <tr><td class="k">Inferences / duration</td><td class="v" id="mCount">—</td></tr>
+      </table>
+      <div id="status">Idle.</div>
+      <div class="section">
+        <h2>Required landmark visibility (live)</h2>
+        <div class="vis-row" id="visRow"></div>
+      </div>
+      <div class="section">
+        <h2>Positioning guidance</h2>
+        <div id="guide" style="font-size:0.85rem">—</div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import {
+      openCamera,
+      PoseDetectionEngine,
+      poseConfigForVariant,
+      POSE_MODEL_VARIANTS,
+      MovementLoop,
+      teardownCameraSession,
+      drawSkeleton,
+      PositioningGuide,
+      DiagnosticsRecorder,
+      samplesToCsv,
+      reportToJson,
+      requiredLandmarksFor,
+      landmarkVisibilityScore,
+      MovementEngine,
+      computeShoulderAngle,
+      extractLandmarkTriple,
+    } from '../src/movement/index.ts';
+
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const csvBtn = document.getElementById('csvBtn');
+    const jsonBtn = document.getElementById('jsonBtn');
+    const modelSelect = document.getElementById('modelSelect');
+    const stationaryBtn = document.getElementById('stationaryBtn');
+    const statusEl = document.getElementById('status');
+    const guideEl = document.getElementById('guide');
+    const visRow = document.getElementById('visRow');
+    const M = (id) => document.getElementById(id);
+
+    let pose = null, camera = null, loop = null;
+    let recorder = null, guide = null;
+    let stationaryActive = false;
+    let modelLoadCount = 0; // 1st load = cold (download), later = cached
+    let lastReport = null;
+    let cameraInitMs = null, modelInitMs = null, modelLoadMode = null;
+    let side = 'left'; // diagnostics default; landmarks shown for this side
+
+    function set(el, text, bad = false) {
+      el.textContent = text;
+      el.classList.toggle('bad', bad);
+    }
+    function setStatus(text, cls) {
+      statusEl.textContent = text;
+      statusEl.className = cls ?? '';
+    }
+    function download(filename, content, type) {
+      const blob = new Blob([content], { type });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    function renderMetrics() {
+      if (!recorder) return;
+      const r = recorder.report();
+      const f = (v, unit = '', digits = 1) =>
+        v === null ? '—' : v.toFixed(digits) + unit;
+      set(M('mModel'), POSE_MODEL_VARIANTS[modelSelect.value].modelName);
+      set(M('mDelegate'), pose ? (pose.activeDelegate ?? '—') : '—');
+      set(M('mRes'), `${video.videoWidth}×${video.videoHeight}`);
+      set(M('mCamInit'), f(cameraInitMs, ' ms', 0));
+      set(M('mModelInit'), f(modelInitMs, ' ms', 0));
+      set(M('mLoadMode'), modelLoadMode ?? '—');
+      set(M('mAngle'), lastAngle === null ? '—' : lastAngle.toFixed(1) + '°');
+      set(M('mFps'), f(r.processedFps, '', 2));
+      set(M('mLat'), `${f(r.avgLatencyMs, ' ms')} / ${f(r.medianLatencyMs, ' ms')}`);
+      set(M('mRatio'), f(r.validTrackingRatio === null ? null : r.validTrackingRatio * 100, '%', 1),
+        r.validTrackingRatio !== null && r.validTrackingRatio < 0.7);
+      set(M('mLoss'), String(r.trackingLossCount), r.trackingLossCount > 0);
+      set(M('mLossRate'), f(r.trackingLossPerMinute, '/min', 2));
+      set(M('mRec'), `${f(r.avgRecoveryMs, ' ms')} / ${f(r.maxRecoveryMs, ' ms')}`);
+      set(M('mStd'), `${f(r.angleStdDevDeg, '°', 2)} / ${f(r.stationaryAngleStdDevDeg, '°', 2)} (n=${r.stationarySampleCount})`);
+      set(M('mRange'), `${f(r.angleMinDeg, '°', 0)} / ${f(r.angleMaxDeg, '°', 0)}`);
+      set(M('mCount'), `${r.inferenceCount} / ${f(r.recordingDurationMs, ' ms', 0)}`);
+    }
+
+    let lastAngle = null;
+
+    function renderVisibility(landmarks) {
+      visRow.innerHTML = '';
+      const names = { 11: 'L shoulder', 13: 'L elbow', 23: 'L hip' };
+      for (const idx of requiredLandmarksFor(side)) {
+        const score = landmarkVisibilityScore(landmarks?.[idx]);
+        const chip = document.createElement('span');
+        chip.className = 'vis-chip ' + (score >= 0.5 ? 'ok' : 'low');
+        chip.textContent = `${names[idx] ?? 'lm ' + idx}: ${score.toFixed(2)}`;
+        visRow.appendChild(chip);
+      }
+    }
+
+    startBtn.addEventListener('click', async () => {
+      startBtn.disabled = true;
+      modelSelect.disabled = true;
+      setStatus('Opening camera…');
+      try {
+        const t0 = performance.now();
+        camera = await openCamera(video);
+        cameraInitMs = performance.now() - t0;
+
+        // Fresh engine for the selected variant: the previous engine (if
+        // any) was fully closed at the last stop, so only one landmarker
+        // and one camera exist at a time.
+        pose = new PoseDetectionEngine(poseConfigForVariant(modelSelect.value));
+        modelLoadCount++;
+        const t1 = performance.now();
+        await pose.init();
+        modelInitMs = performance.now() - t1;
+        // Cold start (model downloaded) vs cached loading: the first load
+        // in this browser session includes the download; disclose which.
+        modelLoadMode = modelLoadCount === 1 ? 'cold (first load this session)' : 'cached';
+
+        // Aspect-correct canvas (same layout contract as cv-test).
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        video.parentElement.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+
+        recorder = new DiagnosticsRecorder({
+          modelVariant: modelSelect.value,
+          modelName: POSE_MODEL_VARIANTS[modelSelect.value].modelName,
+          activeDelegate: pose.activeDelegate ?? 'GPU',
+          confidence: {
+            minPoseDetectionConfidence: 0.5,
+            minPosePresenceConfidence: 0.5,
+            minTrackingConfidence: 0.5,
+            visibilityThreshold: 0.5,
+          },
+          cameraWidth: video.videoWidth,
+          cameraHeight: video.videoHeight,
+          cameraInitMs,
+          modelInitMs,
+        });
+        lastAngle = null;
+        guide = new PositioningGuide(side);
+
+        loop = new MovementLoop({
+          video, pose, camera,
+          // A dummy movement engine instance is required by the loop; the
+          // diagnostics page only consumes landmarks, so sessions are not
+          // used. Simplest: construct one that stays running.
+          movement: newSimpleEngine(),
+          onObservation: () => {}, // diagnostics hooks landmarks below instead
+        });
+        loop.start();
+
+        // Instrument: wrap detect to measure latency per unique frame.
+        instrumentDetect();
+
+        stopBtn.disabled = false;
+        stationaryBtn.disabled = false;
+        resetBtn.disabled = false;
+        setStatus('Recording diagnostics. Hold a steady pose for angle-σ.', 'ok');
+      } catch (err) {
+        setStatus(`Failed: ${err?.message ?? err}`, 'bad');
+        teardownCameraSession(loop, pose, camera);
+        loop = null; pose = null; camera = null;
+        startBtn.disabled = false;
+        modelSelect.disabled = false;
+      }
+    });
+
+    function newSimpleEngine() {
+      // Reuse the real engine so the observation path (visibility gate,
+      // angle pipeline) is exactly the production one.
+      const engine = new MovementEngine({
+        patientId: 'dev-diagnostics',
+        shoulderSide: side,
+        prescribedTargetDeg: 45,
+      });
+      engine.start();
+      return engine;
+    }
+
+    function instrumentDetect() {
+      const engine = loop.options.pose;
+      const original = engine.detect.bind(engine);
+      const t = () => performance.now();
+      engine.detect = (videoEl, frameId) => {
+        const start = t();
+        const result = original(videoEl, frameId);
+        if (result !== null) {
+          const latency = t() - start;
+          const landmarks = result.landmarks?.[0] ?? null;
+          const vis = checkVis(landmarks);
+          const angle = vis && landmarks ? computeAngle(landmarks, videoEl) : null;
+          recorder.record({
+            timestamp: t(),
+            latencyMs: latency,
+            trackingValid: vis,
+            angleDeg: angle,
+            stationary: stationaryActive,
+          });
+          lastAngle = angle;
+          renderVisibility(landmarks);
+          guide.update(landmarks);
+          guideEl.textContent = guide.current.message + ' (' + guide.current.id + ')';
+          // Draw the live skeleton overlay.
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          drawSkeleton(ctx, landmarks, { mirrored: true });
+          setStatus(vis ? 'Tracking valid.' : 'Tracking INVALID.', vis ? 'ok' : 'bad');
+          renderMetrics();
+        }
+        return result;
+      };
+    }
+
+    // Local copies of the gate/angle for instrumentation (avoids exposing
+    // internals through the loop): imported directly.
+    function checkVis(landmarks) {
+      if (!landmarks || landmarks.length === 0) return false;
+      for (const idx of requiredLandmarksFor(side)) {
+        if (landmarkVisibilityScore(landmarks[idx]) < 0.5) return false;
+      }
+      return true;
+    }
+    // Raw (unsmoothed) angle: the diagnostics σ intentionally measures
+    // the raw estimator's fluctuation. EMA smoothing would mask it.
+    function computeAngle(landmarks, videoEl) {
+      const triple = extractLandmarkTriple(landmarks, side);
+      if (!triple) return null;
+      return computeShoulderAngle(triple, videoEl.videoWidth, videoEl.videoHeight);
+    }
+
+    stationaryBtn.addEventListener('click', () => {
+      stationaryActive = !stationaryActive;
+      stationaryBtn.textContent = stationaryActive
+        ? 'End Stationary Measurement'
+        : 'Start Stationary Measurement';
+      stationaryBtn.style.borderColor = stationaryActive ? '#f0883e' : '#30363d';
+    });
+
+    stopBtn.addEventListener('click', () => {
+      teardownCameraSession(loop, pose, camera);
+      loop = null; pose = null; camera = null;
+      video.srcObject = null;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      lastReport = recorder ? recorder.report() : null;
+      renderMetrics();
+      setStatus('Stopped. Export CSV/JSON for the benchmark record.', 'ok');
+      stopBtn.disabled = true;
+      stationaryBtn.disabled = true;
+      stationaryBtn.textContent = 'Start Stationary Measurement';
+      stationaryBtn.style.borderColor = '#30363d';
+      stationaryActive = false;
+      csvBtn.disabled = false;
+      jsonBtn.disabled = false;
+      startBtn.disabled = false;
+      modelSelect.disabled = false;
+    });
+
+    resetBtn.addEventListener('click', () => {
+      recorder = null; lastReport = null;
+      cameraInitMs = null; modelInitMs = null; modelLoadMode = null; lastAngle = null;
+      visRow.innerHTML = ''; guideEl.textContent = '—';
+      setStatus('Reset. Start a new session.', 'ok');
+      csvBtn.disabled = true; jsonBtn.disabled = true;
+    });
+
+    csvBtn.addEventListener('click', () => {
+      if (!recorder) return;
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      download(`defrost-diagnostics-${modelSelect.value}-${stamp}.csv`,
+        samplesToCsv([...recorder.collectedSamples]), 'text/csv');
+    });
+    jsonBtn.addEventListener('click', () => {
+      if (!lastReport) lastReport = recorder?.report() ?? null;
+      if (!lastReport) return;
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      download(`defrost-diagnostics-${modelSelect.value}-${stamp}.json`,
+        reportToJson(lastReport), 'application/json');
+    });
+
+  </script>
+</body>
+</html>
