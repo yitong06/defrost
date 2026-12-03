@@ -2,34 +2,26 @@
 // The patient opens the app and is silently signed in anonymously; the resulting
 // uid is used as patientId on every Firestore record. No login UI required.
 // Email/password linking can be added later without changing this contract.
-import { signInAnonymously, onAuthStateChanged, User } from 'firebase/auth';
+import { signInAnonymously, User } from 'firebase/auth';
 import { auth } from './firebase';
+
+// Single-flight sign-in: concurrent callers share one promise instead of each
+// firing their own signInAnonymously and racing on onAuthStateChanged.
+let pendingSignIn: Promise<User> | null = null;
 
 /** Resolves once the user is signed in (anonymous). Rejects on failure. */
 export function ensureSignedIn(): Promise<User> {
-  return new Promise((resolve, reject) => {
-    // Check for an already-signed-in session first (persists across reloads).
-    const current = auth.currentUser;
-    if (current) {
-      resolve(current);
-      return;
-    }
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (user) {
-        unsubscribe();
-        resolve(user);
-      }
+  // Already signed in (session persists across reloads) — resolve directly.
+  const current = auth.currentUser;
+  if (current) {
+    return Promise.resolve(current);
+  }
+  pendingSignIn ??= signInAnonymously(auth)
+    .then((cred) => cred.user)
+    .finally(() => {
+      pendingSignIn = null; // allow a retry after a failure
     });
-    signInAnonymously(auth)
-      .then((cred) => {
-        unsubscribe();
-        resolve(cred.user);
-      })
-      .catch((err) => {
-        unsubscribe();
-        reject(err);
-      });
-  });
+  return pendingSignIn;
 }
 
 /** Current patient uid, or null if not yet signed in. */

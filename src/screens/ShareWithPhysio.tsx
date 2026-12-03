@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
+import { ensureSignedIn } from '../services/auth';
 import { getSessionHistory, getPainDiaryHistory } from '../services/records';
 import {
   buildPassportSummary,
@@ -32,11 +33,18 @@ export function ShareWithPhysio({ onBack }: ShareWithPhysioProps) {
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([getSessionHistory(), getPainDiaryHistory()])
+    // Sign in FIRST — a fresh visitor has no persisted session, and the
+    // Firestore queries require an authenticated uid.
+    void ensureSignedIn()
+      .then(() => Promise.all([getSessionHistory(), getPainDiaryHistory()]))
       .then(([sessions, diary]) => {
         if (!cancelled) setSummary(buildPassportSummary(sessions, diary));
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        if (import.meta.env.DEV) {
+          // Dev-only: log the failure class without any patient data.
+          console.error('[ShareWithPhysio] load failed:', err);
+        }
         if (!cancelled) setFailed(true);
       });
     return () => {
