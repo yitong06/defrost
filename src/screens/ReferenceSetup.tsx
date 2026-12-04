@@ -77,12 +77,6 @@ export function ReferenceSetup({
 
   const [step, setStep] = useState<Step>('setup');
   const [side, setSide] = useState<ShoulderSide>(reference?.shoulderSide ?? 'right');
-  const [baselineInput, setBaselineInput] = useState(
-    reference ? String(Math.round(reference.baselineAngle)) : '',
-  );
-  const [targetInput, setTargetInput] = useState(
-    reference ? String(Math.round(reference.prescribedTargetDeg)) : '',
-  );
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
   const [analysisProgress, setAnalysisProgress] = useState(0);
   const [failureMessage, setFailureMessage] = useState<string | null>(null);
@@ -92,18 +86,6 @@ export function ReferenceSetup({
     approved: boolean | null;
   } | null>(null);
   const [saving, setSaving] = useState(false);
-
-  const baselineValue = Number(baselineInput);
-  const targetValue = Number(targetInput);
-  const formValid =
-    baselineInput !== '' &&
-    targetInput !== '' &&
-    Number.isFinite(baselineValue) &&
-    Number.isFinite(targetValue) &&
-    baselineValue >= 0 &&
-    baselineValue <= 180 &&
-    targetValue >= 0 &&
-    targetValue <= 180;
 
   function resetFlow() {
     if (uploadedUrl) URL.revokeObjectURL(uploadedUrl);
@@ -133,7 +115,7 @@ export function ReferenceSetup({
   // Analysis: play the uploaded video through the pose engine, sampling
   // per-frame landmarks and angles. The video never leaves the device.
   async function analyseVideo() {
-    if (!uploadedUrl || !formValid) return;
+    if (!uploadedUrl) return;
     const video = videoRef.current;
     if (!video) return;
     setStep('analysing');
@@ -225,8 +207,11 @@ export function ReferenceSetup({
         {
           patientId: 'local-patient',
           shoulderSide: side,
-          baselineAngle: baselineValue,
-          prescribedTargetDeg: targetValue,
+          // Baseline and target are derived by the physiotherapist from the
+          // recorded movement, never typed by the patient: store the
+          // measured angles so the record is complete without a form.
+          baselineAngle: peak.angleDeg,
+          prescribedTargetDeg: peak.angleDeg,
         },
       );
       if (!capture.ok || !capture.reference) {
@@ -335,40 +320,6 @@ export function ReferenceSetup({
             </div>
           </Card>
           <Card className="mt-6">
-            <p className="text-lg font-medium text-slate-800">Baseline and target</p>
-            <p className="mt-1 text-base text-slate-500">
-              Enter the values your physiotherapist gave you.
-            </p>
-            <label className="mt-4 block text-lg text-slate-700" htmlFor="setup-baseline">
-              Baseline angle (degrees)
-            </label>
-            <input
-              id="setup-baseline"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={180}
-              value={baselineInput}
-              onChange={(e) => setBaselineInput(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3 text-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
-              placeholder="e.g. 45"
-            />
-            <label className="mt-4 block text-lg text-slate-700" htmlFor="setup-target">
-              Target angle (degrees)
-            </label>
-            <input
-              id="setup-target"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={180}
-              value={targetInput}
-              onChange={(e) => setTargetInput(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3 text-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
-              placeholder="e.g. 90"
-            />
-          </Card>
-          <Card className="mt-6">
             <p className="text-lg font-medium text-slate-800">Approved exercise video</p>
             <p className="mt-1 text-base text-slate-500">
               Upload the video your physiotherapist recorded of the approved movement.
@@ -394,7 +345,7 @@ export function ReferenceSetup({
           </Card>
           <Button
             onClick={() => void analyseVideo()}
-            disabled={!formValid || !uploadedUrl}
+            disabled={!uploadedUrl}
             className="mt-8 w-full bg-sky-700 text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-40"
           >
             Analyse movement
