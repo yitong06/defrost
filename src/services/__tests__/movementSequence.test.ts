@@ -98,12 +98,11 @@ describe('isValidMovementSequence', () => {
   });
 
   it('rejects fewer than the minimum frame count', () => {
-    const seq = validSequence();
-    expect(isValidMovementSequence(validSequence({ frames: seq.frames.slice(0, SEQUENCE_MIN_FRAMES - 1) }))).toBe(false);
+    const truncated = validSequence().frames.slice(0, SEQUENCE_MIN_FRAMES - 1);
+    expect(isValidMovementSequence(validSequence({ frames: truncated }))).toBe(false);
   });
 
   it('rejects more than 300 frames', () => {
-    const seq = validSequence();
     const tooMany = Array.from({ length: SEQUENCE_MAX_FRAMES + 1 }, (_, i) => frame(i * 50));
     expect(isValidMovementSequence(validSequence({ frames: tooMany, durationMs: tooMany.length * 50 }))).toBe(false);
   });
@@ -115,9 +114,11 @@ describe('isValidMovementSequence', () => {
         ? { ...f, landmarks: [...f.landmarks.slice(0, 32), landmark()] }
         : f,
     );
+    const first = wrongCount[0];
     // 32 landmarks on the first frame: player allows >=25 but our check
     // requires exactly 33.
-    expect(wrongCount[0].landmarks.length).toBe(32);
+    expect(first).toBeDefined();
+    expect(first?.landmarks.length).toBe(32);
     expect(isValidMovementSequence(validSequence({ frames: wrongCount }))).toBe(false);
   });
 
@@ -130,7 +131,13 @@ describe('isValidMovementSequence', () => {
   it('rejects non-increasing elapsedMs (via player validation)', () => {
     const seq = validSequence();
     const frames = [...seq.frames];
-    frames[3] = { ...frames[3], elapsedMs: frames[2].elapsedMs };
+    const frame3 = frames[3];
+    const frame2 = frames[2];
+    expect(frame3).toBeDefined();
+    expect(frame2).toBeDefined();
+    if (frame3 && frame2) {
+      frames[3] = { ...frame3, elapsedMs: frame2.elapsedMs };
+    }
     expect(isValidMovementSequence(validSequence({ frames }))).toBe(false);
   });
 
@@ -150,7 +157,6 @@ describe('isValidMovementSequence', () => {
   });
 
   it('rejects a missing patientId', () => {
-    const seq = validSequence();
     expect(isValidMovementSequence(validSequence({ patientId: '' }))).toBe(false);
   });
 
@@ -262,8 +268,13 @@ describe('getActiveMovementSequence', () => {
       exists: true,
       data: () => ({ ...seq, serverCreatedAt: { toMillis: () => 1 } }),
     });
-    const loaded = (await getActiveMovementSequence()) as Record<string, unknown>;
-    expect(loaded.serverCreatedAt).toBeUndefined();
+    const loaded = await getActiveMovementSequence();
+    // Not-null guard: a valid stored document must load successfully here.
+    expect(loaded).not.toBeNull();
+    // The sentinel field is storage metadata, not part of the record: the
+    // returned object must not carry it (checked as an optional property).
+    const withMeta = loaded as Partial<MovementReferenceSequence> & { serverCreatedAt?: unknown };
+    expect(withMeta.serverCreatedAt).toBeUndefined();
   });
 });
 
