@@ -74,6 +74,24 @@ service cloud.firestore {
         && isLandmark(request.resource.data.landmarks[request.resource.data.landmarks.size() - 1]);
     }
 
+    // Sampled validation for a MovementSequenceFrame: a map with exactly the
+    // three frame keys, a 33-element landmark list, finite numbers, and a
+    // sampled landmark carrying the four numeric fields. Rules cannot loop
+    // over every frame/landmark — samples + client-side full validation.
+    function isSampledFrameValid(frame) {
+      return frame is map
+        && frame.keys().hasOnly(['elapsedMs', 'landmarks', 'angleDeg'])
+        && frame.elapsedMs is number
+        && frame.elapsedMs >= 0
+        && frame.angleDeg is number
+        && frame.angleDeg >= 0
+        && frame.angleDeg <= 360
+        && frame.landmarks is list
+        && frame.landmarks.size() == 33
+        && isLandmark(frame.landmarks[0])
+        && isLandmark(frame.landmarks[32]);
+    }
+
     match /users/{userId} {
       allow read, write: if false; // container doc itself unused
 
@@ -161,6 +179,67 @@ service cloud.firestore {
           && isServerTimestampSentinel();
         allow delete: if isOwnPatientData(userId); // owner privacy deletion
         allow update: if false; // diary history is immutable
+      }
+
+      // Animated movement reference (Follow Yourself 2.0) — ONE active
+      // MovementReferenceSequence v1, pinned to docId 'current'.
+      //
+      // LIMITATIONS (documented, deliberate): rules cannot loop over array
+      // elements, so per-frame/per-landmark validation is limited to SAMPLED
+      // structures (first and last frame; one landmark per sampled frame).
+      // Full per-frame validation runs client-side in
+      // src/services/movementSequence.ts (reusing GhostSequencePlayer.validate)
+      // on BOTH save and load. Ownership is fully enforced server-side
+      // regardless of these structural limits.
+      //
+      // Approval (Option A): only patient-approved sequences may be SAVED;
+      // unapproved preview recordings stay in local memory and are never
+      // written. Approval is never inherited — every write must carry it.
+      match /movementSequence/{docId} {
+        allow read: if isOwnPatientData(userId) && docId == 'current';
+        allow create, update: if isOwnPatientData(userId)
+          && docId == 'current'
+          && newDocHasOnly([
+            'version', 'patientId', 'exerciseId', 'shoulderSide',
+            'recordedAt', 'videoWidth', 'videoHeight', 'durationMs',
+            'frames', 'maxAngleDeg', 'baselineAngle', 'prescribedTargetDeg',
+            'reportedApproval', 'serverCreatedAt',
+          ])
+          && request.resource.data.version == 1
+          && request.resource.data.patientId is string
+          && request.resource.data.patientId == userId
+          && request.resource.data.patientId.size() <= 128
+          && request.resource.data.exerciseId is string
+          && request.resource.data.exerciseId.size() > 0
+          && request.resource.data.exerciseId.size() <= 128
+          && request.resource.data.shoulderSide in ['left', 'right']
+          && request.resource.data.recordedAt is number
+          && request.resource.data.videoWidth is number
+          && request.resource.data.videoWidth > 0
+          && request.resource.data.videoHeight is number
+          && request.resource.data.videoHeight > 0
+          && request.resource.data.durationMs is number
+          && request.resource.data.durationMs >= 0
+          && request.resource.data.durationMs <= 60000
+          && isAngleDeg(request.resource.data.maxAngleDeg)
+          && isAngleDeg(request.resource.data.baselineAngle)
+          && isAngleDeg(request.resource.data.prescribedTargetDeg)
+          && request.resource.data.frames is list
+          && request.resource.data.frames.size() >= 20
+          && request.resource.data.frames.size() <= 300
+          // Sampled frame structure: first and last frame must be maps with
+          // exactly the three frame keys and a 33-landmark list whose first
+          // landmark has the four numeric fields.
+          && isSampledFrameValid(request.resource.data.frames[0])
+          && isSampledFrameValid(request.resource.data.frames[request.resource.data.frames.size() - 1])
+          // Approval gate: storage requires explicit patient approval.
+          && request.resource.data.reportedApproval is map
+          && request.resource.data.reportedApproval.keys().hasOnly(['approved', 'note'])
+          && request.resource.data.reportedApproval.approved == true
+          && optionalString(request.resource.data.reportedApproval, 'note')
+          && isServerCreatedAtSentinel();
+        // Owner privacy deletion; re-create is always possible afterwards.
+        allow delete: if isOwnPatientData(userId) && docId == 'current';
       }
     }
 
