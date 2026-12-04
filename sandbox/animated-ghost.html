@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DeFrost Animated Ghost — Dev Sandbox</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, sans-serif; background: #111; color: #eee; max-width: 900px; margin: 0 auto; padding: 16px; }
+    h1 { font-size: 1.05rem; color: #58a6ff; margin-bottom: 2px; }
+    .warn { color: #f0883e; font-size: 0.75rem; margin-bottom: 12px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; align-items: center; }
+    button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #30363d; background: #21262d; color: #c9d1d9; cursor: pointer; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .layout { display: flex; gap: 16px; align-items: flex-start; }
+    #videoWrap { position: relative; width: 400px; max-width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 3/4; }
+    #video { width: 100%; height: 100%; object-fit: fill; transform: scaleX(-1); }
+    #canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .panel { flex: 1; min-width: 320px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; margin-bottom: 8px; }
+    td { padding: 4px 8px; border-bottom: 1px solid #21262d; }
+    td.k { color: #8b949e; }
+    td.v { color: #58ffcd; text-align: right; font-weight: bold; }
+    .section { margin-top: 12px; border-top: 1px solid #21262d; padding-top: 8px; }
+    .section h2 { font-size: 0.8rem; color: #8b949e; text-transform: uppercase; margin-bottom: 6px; }
+    #status { font-size: 0.9rem; padding: 8px; border-radius: 8px; background: #161b22; }
+    #status.ok { color: #3fb950; } #status.bad { color: #f0883e; }
+    .timeline { width: 100%; }
+    .invalid { color: #f0883e; font-size: 0.75rem; }
+  </style>
+</head>
+<body>
+  <h1>DeFrost Animated Ghost — Follow Yourself 2.0 (DEV ONLY)</h1>
+  <p class="warn">Development sandbox. In-memory sequence storage only (no Firebase). No footage recorded — landmark numbers only. Not the patient website.</p>
+
+  <div class="row">
+    <button id="camBtn">Start Camera</button>
+    <button id="recBtn" disabled>Start Reference Recording</button>
+    <button id="stopRecBtn" disabled>Stop Recording</button>
+    <button id="cancelRecBtn" disabled>Cancel Recording</button>
+  </div>
+  <div class="row">
+    <button id="previewBtn" disabled>Preview Recorded Movement</button>
+    <button id="playBtn" disabled>Play</button>
+    <button id="pauseBtn" disabled>Pause</button>
+    <button id="restartBtn" disabled>Restart</button>
+    <button id="loopBtn" disabled>Loop: OFF</button>
+    <button id="modeBtn" disabled>Ghost: animated</button>
+    <button id="clearSeqBtn" disabled>Clear Sequence</button>
+  </div>
+
+  <div class="layout">
+    <div id="videoWrap">
+      <video id="video" playsinline muted></video>
+      <canvas id="canvas"></canvas>
+    </div>
+    <div class="panel">
+      <div id="status">Idle.</div>
+      <table>
+        <tr><td class="k">Tracking</td><td class="v" id="mTrack">—</td></tr>
+        <tr><td class="k">Current estimated angle</td><td class="v" id="mAngle">—</td></tr>
+        <tr><td class="k">Ghost mode</td><td class="v" id="mGhostMode">—</td></tr>
+        <tr><td class="k">Reference frame angle</td><td class="v" id="mFrameAngle">—</td></tr>
+        <tr><td class="k">Frame interpolated</td><td class="v" id="mInterp">—</td></tr>
+      </table>
+
+      <div class="section">
+        <h2>Recording status</h2>
+        <table>
+          <tr><td class="k">State</td><td class="v" id="rState">idle</td></tr>
+          <tr><td class="k">Elapsed</td><td class="v" id="rElapsed">—</td></tr>
+          <tr><td class="k">Valid frames</td><td class="v" id="rFrames">—</td></tr>
+          <tr><td class="k">Duration / valid ratio / gaps</td><td class="v" id="rQuality">—</td></tr>
+        </table>
+      </div>
+
+      <div class="section">
+        <h2>Playback</h2>
+        <input id="timeline" class="timeline" type="range" min="0" max="1000" value="0" disabled>
+        <table>
+          <tr><td class="k">Playback time</td><td class="v" id="pTime">—</td></tr>
+          <tr><td class="k">Playing / completed</td><td class="v" id="pState">—</td></tr>
+        </table>
+      </div>
+
+      <p class="invalid" id="invalidNote"></p>
+    </div>
+  </div>
+
+  <script type="module">
+    import {
+      openCamera,
+      PoseDetectionEngine,
+      MovementLoop,
+      teardownCameraSession,
+      drawSkeleton,
+      drawGhostSkeleton,
+      MovementEngine,
+      MovementSequenceRecorder,
+      GhostSequencePlayer,
+      computeAnimatedGhostPoints,
+      withSequenceApproval,
+      isMeasurementFresh,
+      LandmarkSmoother,
+    } from '../src/movement/index.ts';
+
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const $ = (id) => document.getElementById(id);
+    const setStatus = (text, cls) => {
+      $('status').textContent = text;
+      $('status').className = cls ?? '';
+    };
+
+    let pose = null, camera = null, loop = null, engine = null;
+    let smoother = new LandmarkSmoother();
+    let recorder = null;
+    let player = null;
+    let sequence = null; // in-memory only (dev sandbox)
+    let ghostMode = 'animated'; // 'animated' | 'static' | 'off'
+    let loopMode = false;
+    let lastLandmarks = null;
+    let lastAngle = null;
+    let recTimer = null;
+
+    // DEV placeholder values (clearly not real clinical data).
+    const DEV_BASELINE = 40;
+    const DEV_TARGET = 45;
+
+    $('camBtn').addEventListener('click', async () => {
+      $('camBtn').disabled = true;
+      setStatus('Opening camera…');
+      try {
+        camera = await openCamera(video);
+        pose = new PoseDetectionEngine();
+        await pose.init();
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        video.parentElement.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+        engine = new MovementEngine({
+          patientId: 'dev-animated-ghost',
+          shoulderSide: 'left',
+          prescribedTargetDeg: DEV_TARGET,
+        });
+        engine.start();
+        smoother = new LandmarkSmoother();
+        loop = new MovementLoop({
+          video, pose, camera, movement: engine,
+          onObservation: (obs, landmarks) => {
+            lastLandmarks = landmarks;
+            lastAngle = obs.angle;
+            $('mTrack').textContent = obs.tracking.status;
+            $('mAngle').textContent =
+              obs.angle && isMeasurementFresh(obs.angle, performance.now())
+                ? obs.angle.valueDeg.toFixed(1) + '° (estimate)'
+                : '— (invalid)';
+            $('invalidNote').textContent =
+              obs.angle === null ? 'Current measurement INVALID — tracking unreliable.' : '';
+            // Feed the recorder if recording.
+            if (recorder && recorder.recordingStatus === 'recording') {
+              recorder.setDimensions(video.videoWidth, video.videoHeight);
+              recorder.feed(landmarks, performance.now());
+              const q = recorder.elapsedMs;
+              $('rState').textContent = 'recording';
+              $('rElapsed').textContent = (q / 1000).toFixed(1) + ' s';
+            }
+            // Advance playback.
+            if (player) {
+              const s = player.update(performance.now());
+              $('pTime').textContent = (s.playbackTimeMs / 1000).toFixed(2) + ' s';
+              $('pState').textContent = `${s.playing} / ${s.completed}`;
+              if (!$('timeline').disabled) $('timeline').value = String(
+                Math.round((s.playbackTimeMs / Math.max(1, player.durationMs ?? 1)) * 1000),
+              );
+            }
+            // Render.
+            render(landmarks);
+          },
+        });
+        loop.start();
+        $('recBtn').disabled = false;
+        setStatus('Camera ready. Record a reference movement (one slow abduction).', 'ok');
+      } catch (err) {
+        setStatus(`Failed: ${err?.message ?? err}`, 'bad');
+        teardownCameraSession(loop, pose, camera);
+        loop = null; pose = null; camera = null;
+        $('camBtn').disabled = false;
+      }
+    });
+
+    function render(landmarks) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      // Live skeleton: smoothed (visual only).
+      const smoothed = smoother.smooth(landmarks, performance.now());
+      drawSkeleton(ctx, smoothed, { mirrored: true });
+      // Ghost alignment ALSO uses the smoothed live landmarks — the ghost
+      // anchors to the same visually-stable torso the user sees (raw
+      // anchors would make the ghost shake). Single smoothing; the
+      // MEASUREMENT pipeline keeps raw observations (obs.angle above).
+      const anchorLandmarks = smoothed ?? landmarks;
+      // Ghost overlay.
+      if (ghostMode !== 'off') {
+        if (ghostMode === 'animated' && player && player.isLoaded) {
+          const frame = player.state.currentFrame;
+          const r = computeAnimatedGhostPoints(
+            sequence, frame, anchorLandmarks,
+            video.videoWidth, video.videoHeight,
+            canvas.width, canvas.height, true,
+          );
+          if (r.points) {
+            drawGhostSkeleton(ctx, r.points, frame.landmarks);
+            $('mFrameAngle').textContent = r.frameAngleDeg.toFixed(1) + '°' + (frame.isInterpolated ? ' (interp.)' : ' (recorded)');
+            $('mInterp').textContent = frame.isInterpolated ? 'yes (visual)' : 'no';
+          } else {
+            $('mFrameAngle').textContent = '— (ghost hidden)';
+            $('mInterp').textContent = '—';
+          }
+        } else if (ghostMode === 'static' && sequence) {
+          // Static fallback: the sequence's first frame as a static ghost.
+          const firstFrame = sequence.frames[0];
+          const r = computeAnimatedGhostPoints(
+            sequence,
+            { elapsedMs: 0, landmarks: firstFrame.landmarks, angleDeg: firstFrame.angleDeg, isInterpolated: false },
+            anchorLandmarks, video.videoWidth, video.videoHeight,
+            canvas.width, canvas.height, true,
+          );
+          if (r.points) drawGhostSkeleton(ctx, r.points, firstFrame.landmarks);
+          $('mFrameAngle').textContent = firstFrame.angleDeg.toFixed(1) + '° (static first frame)';
+          $('mInterp').textContent = 'no';
+        } else {
+          $('mFrameAngle').textContent = '—';
+        }
+      } else {
+        $('mFrameAngle').textContent = '—';
+        $('mInterp').textContent = '—';
+      }
+      $('mGhostMode').textContent = ghostMode;
+    }
+
+    // ---- Recording lifecycle -----------------------------------------
+    $('recBtn').addEventListener('click', () => {
+      recorder = new MovementSequenceRecorder({
+        patientId: 'dev-animated-ghost',
+        exerciseId: 'standing-shoulder-abduction',
+        shoulderSide: 'left',
+        baselineAngle: DEV_BASELINE,
+        prescribedTargetDeg: DEV_TARGET,
+      });
+      recorder.setDimensions(video.videoWidth, video.videoHeight);
+      recorder.start(performance.now());
+      // Poll the timeout so a camera freeze (no frames) still fails.
+      recTimer = setInterval(() => {
+        if (recorder && recorder.checkTimeout(performance.now())) {
+          finishRecording();
+        }
+      }, 500);
+      $('recBtn').disabled = true;
+      $('stopRecBtn').disabled = false;
+      $('cancelRecBtn').disabled = false;
+      setStatus('RECORDING — perform ONE slow, comfortable abduction and back.', 'ok');
+    });
+
+    $('stopRecBtn').addEventListener('click', finishRecording);
+    $('cancelRecBtn').addEventListener('click', () => {
+      if (recorder) recorder.cancel();
+      cleanupRecordingUI();
+      setStatus('Recording cancelled — previous sequence preserved.', 'ok');
+    });
+
+    function finishRecording() {
+      if (!recorder) return;
+      const result = recorder.finish();
+      clearInterval(recTimer);
+      const q = result.quality;
+      $('rState').textContent = result.status;
+      $('rFrames').textContent = String(q.validFrames);
+      $('rQuality').textContent = `${(q.durationMs / 1000).toFixed(1)} s / ${
+        q.validRatio === null ? '—' : (q.validRatio * 100).toFixed(0) + '%'
+      } / ${q.excessiveGaps} gap(s)`;
+      if (result.status === 'completed' && result.sequence) {
+        sequence = result.sequence; // in-memory only
+        player = new GhostSequencePlayer(sequence, { loop: loopMode });
+        enablePlaybackUI(true);
+        setStatus('Sequence recorded (UNAPPROVED — dev data). Preview it below.', 'ok');
+        // Dev-only approval toggle for testing:
+        if (confirm('Dev sandbox: mark this sequence as approved for testing?')) {
+          sequence = withSequenceApproval(sequence, { approved: true, note: 'dev approval' });
+        }
+      } else {
+        setStatus(`Recording ${result.status}: ${q.rejectionReason ?? 'unknown'}`, 'bad');
+      }
+      cleanupRecordingUI();
+    }
+
+    function cleanupRecordingUI() {
+      clearInterval(recTimer);
+      recorder = null;
+      $('recBtn').disabled = false;
+      $('stopRecBtn').disabled = true;
+      $('cancelRecBtn').disabled = true;
+    }
+
+    // ---- Playback controls ---------------------------------------------
+    function enablePlaybackUI(on) {
+      $('previewBtn').disabled = !on;
+      $('playBtn').disabled = !on;
+      $('pauseBtn').disabled = !on;
+      $('restartBtn').disabled = !on;
+      $('loopBtn').disabled = !on;
+      $('modeBtn').disabled = !on;
+      $('clearSeqBtn').disabled = !on;
+      $('timeline').disabled = !on;
+      if (on && player) {
+        $('timeline').max = String(player.durationMs ?? 1000);
+      }
+    }
+
+    $('previewBtn').addEventListener('click', () => {
+      if (player) {
+        player.setLoop(true); // preview loops for observation
+        loopMode = true;
+        $('loopBtn').textContent = 'Loop: ON';
+        player.restart();
+        setStatus('Previewing recorded movement (loop). You are free to move — or stand still and watch.', 'ok');
+      }
+    });
+    $('playBtn').addEventListener('click', () => player?.play());
+    $('pauseBtn').addEventListener('click', () => player?.pause());
+    $('restartBtn').addEventListener('click', () => player?.restart());
+    $('loopBtn').addEventListener('click', () => {
+      loopMode = !loopMode;
+      player?.setLoop(loopMode);
+      $('loopBtn').textContent = loopMode ? 'Loop: ON' : 'Loop: OFF';
+    });
+    $('modeBtn').addEventListener('click', () => {
+      const modes = ['animated', 'static', 'off'];
+      ghostMode = modes[(modes.indexOf(ghostMode) + 1) % 3];
+      $('modeBtn').textContent = 'Ghost: ' + ghostMode;
+    });
+    $('clearSeqBtn').addEventListener('click', () => {
+      sequence = null;
+      player = null;
+      enablePlaybackUI(false);
+      $('mFrameAngle').textContent = '—';
+      setStatus('Sequence cleared (in-memory only).', 'ok');
+    });
+    $('timeline').addEventListener('input', (e) => {
+      player?.seek(Number(e.target.value));
+    });
+  </script>
+</body>
+</html>
