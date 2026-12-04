@@ -21,6 +21,7 @@ import { Card } from '../components/Card';
 import { drawSkeleton } from '../movement/skeletonRenderer';
 import { useDataApi } from '../DataApiContext';
 import { saveMovementSequence } from '../services/movementSequence';
+import { ensureSignedIn } from '../services/auth';
 
 interface ReferenceSetupProps {
   reference: ReferencePoseRecord | null;
@@ -158,6 +159,7 @@ function pickPeakFrame(frames: SampledFrame[]): SampledFrame {
 function buildSequence(
   samples: SampledFrame[],
   side: ShoulderSide,
+  patientId: string,
 ): MovementReferenceSequence {
   const first = samples[0]!.timestamp;
   const frames = samples.map((s) => ({
@@ -168,7 +170,7 @@ function buildSequence(
   const maxAngle = Math.max(...samples.map((s) => s.angleDeg));
   return {
     version: 1,
-    patientId: 'local-patient',
+    patientId,
     exerciseId: 'shoulder-movement',
     shoulderSide: side,
     recordedAt: Date.now(),
@@ -280,6 +282,11 @@ export function ReferenceSetup({
     setAnalysisStage('precheck');
 
     try {
+      // The signed-in anonymous uid IS the patientId on every stored record
+      // (Firestore rules reject writes whose patientId differs from it).
+      const user = await ensureSignedIn();
+      const patientId = user.uid;
+
       if (!poseRef.current) poseRef.current = new PoseDetectionEngine();
       const pose = poseRef.current;
       await pose.init();
@@ -378,7 +385,7 @@ export function ReferenceSetup({
         peak.videoWidth,
         peak.videoHeight,
         {
-          patientId: 'local-patient',
+          patientId,
           shoulderSide: side,
           // Baseline and target are derived by the physiotherapist from the
           // recorded movement, never typed by the patient: store the
@@ -394,7 +401,7 @@ export function ReferenceSetup({
         setStep('setup');
         return;
       }
-      const sequence = buildSequence(samples, side);
+      const sequence = buildSequence(samples, side, patientId);
       setReview({
         record: capture.reference,
         sequence,
@@ -425,6 +432,9 @@ export function ReferenceSetup({
     setSaving(true);
     void dataApi
       .saveReferencePose(record)
+      .catch(() => {
+        throw new Error('static-save-failed');
+      })
       .then(() =>
         // Animated reference persistence (Follow Yourself 2.0): the
         // approved sequence goes to the backend; unapproved sequences stay
@@ -443,6 +453,12 @@ export function ReferenceSetup({
         onReferenceSaved(record, sequence, review.videoUrl);
         setReview({ ...review, record, sequence });
         setStep('saved');
+      })
+      .catch(() => {
+        setFailureMessage(
+          'The reference could not be saved. Please check your internet connection and try again.',
+        );
+        setStep('setup');
       })
       .finally(() => setSaving(false));
   }
