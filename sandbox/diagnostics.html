@@ -88,6 +88,43 @@
         <h2>Positioning guidance</h2>
         <div id="guide" style="font-size:0.85rem">—</div>
       </div>
+      <div class="section" style="border-color:#f0883e">
+        <h2 style="color:#f0883e">Experimental: repetition recognition</h2>
+        <table>
+          <tr><td class="k">Observed repetitions</td><td class="v" id="xReps">—</td></tr>
+          <tr><td class="k">Movement phase</td><td class="v" id="xPhase">—</td></tr>
+          <tr><td class="k">Measurement available</td><td class="v" id="xRepAvail">—</td></tr>
+        </table>
+        <div class="row" style="margin-top:6px">
+          <button id="xRepReset" disabled>Reset Rep Counter</button>
+        </div>
+      </div>
+      <div class="section" style="border-color:#f0883e">
+        <h2 style="color:#f0883e">Experimental: body alignment</h2>
+        <table>
+          <tr><td class="k">Torso inclination</td><td class="v" id="xIncl">—</td></tr>
+          <tr><td class="k">Shoulder elevation (frac.)</td><td class="v" id="xElev">—</td></tr>
+          <tr><td class="k">Observation</td><td class="v" id="xAlign">—</td></tr>
+        </table>
+      </div>
+      <div class="section" style="border-color:#f0883e">
+        <h2 style="color:#f0883e">Experimental: stable peak</h2>
+        <table>
+          <tr><td class="k">Max angle (production def.)</td><td class="v" id="xMax">—</td></tr>
+          <tr><td class="k">Experimental stable peak</td><td class="v" id="xStablePeak">—</td></tr>
+          <tr><td class="k">Candidate active</td><td class="v" id="xCand">—</td></tr>
+        </table>
+      </div>
+      <div class="section" style="border-color:#f0883e">
+        <h2 style="color:#f0883e">Experimental: 2D vs 3D angle</h2>
+        <table>
+          <tr><td class="k">2D angle (production)</td><td class="v" id="x2d">—</td></tr>
+          <tr><td class="k">3D angle (experimental)</td><td class="v" id="x3d">—</td></tr>
+          <tr><td class="k">Difference (3D − 2D)</td><td class="v" id="xDiff">—</td></tr>
+          <tr><td class="k">Orientation rotation</td><td class="v" id="xRot">—</td></tr>
+        </table>
+        <p class="warn" style="margin-top:4px">Experimental results — NOT validated; not medical measurements.</p>
+      </div>
     </div>
   </div>
 
@@ -109,6 +146,12 @@
       MovementEngine,
       computeShoulderAngle,
       extractLandmarkTriple,
+      RepetitionRecognizer,
+      StablePeakEstimator,
+      BodyAlignmentAnalyzer,
+      computeShoulderAngle3d,
+      observeBodyOrientation,
+      compareAngles2d3d,
     } from '../src/movement/index.ts';
 
     const video = document.getElementById('video');
@@ -130,9 +173,20 @@
     let recorder = null, guide = null;
     let stationaryActive = false;
     let modelLoadCount = 0; // 1st = first load this page session, later = subsequent
+    // Phase 2 experimental analysers (DEV ONLY — clearly labelled below).
+    let repRecognizer = null;
+    let peakEstimator = null;
+    let alignmentAnalyzer = null;
+    let worldLandmarks = null;
     let lastReport = null;
     let cameraInitMs = null, modelInitMs = null, modelLoadMode = null;
     let side = 'left'; // diagnostics default; landmarks shown for this side
+
+    let diagMaxAngle = null;
+    function X(id, text) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    }
 
     function set(el, text, bad = false) {
       el.textContent = text;
@@ -219,6 +273,12 @@
         canvas.height = video.videoHeight;
         video.parentElement.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
 
+        // Phase 2 experimental analysers (fresh per session).
+        repRecognizer = new RepetitionRecognizer();
+        peakEstimator = new StablePeakEstimator();
+        alignmentAnalyzer = new BodyAlignmentAnalyzer();
+        document.getElementById('xRepReset').disabled = false;
+
         recorder = new DiagnosticsRecorder({
           modelVariant: modelSelect.value,
           modelName: POSE_MODEL_VARIANTS[modelSelect.value].modelName,
@@ -298,6 +358,85 @@
           renderVisibility(landmarks);
           guide.update(landmarks);
           guideEl.textContent = guide.current.message + ' (' + guide.current.id + ')';
+
+          // --- Phase 2 experimental panels (dev only) -----------------
+          // Repetition recognition: feed the raw angle + session status.
+          const repResult = repRecognizer.update({
+            angle: angle === null ? null : { valueDeg: angle, isEstimate: true, timestamp: t() },
+            timestamp: t(),
+            status: 'running',
+          });
+          X('xReps', String(repResult.repetitionCount));
+          X('xPhase', repResult.phase);
+          X('xRepAvail', repResult.measurementAvailable ? 'yes' : 'no');
+
+          // Stable peak estimator: valid angles only.
+          if (angle !== null) {
+            peakEstimator.update({ valueDeg: angle, isEstimate: true, timestamp: t() }, t());
+          } else {
+            peakEstimator.update(null, t());
+          }
+          X('xStablePeak', peakEstimator.state.stablePeakDeg === null ? '—' : peakEstimator.state.stablePeakDeg.toFixed(1) + '°');
+          X('xCand', peakEstimator.state.candidateActive ? 'yes' : 'no');
+          // Production-definition max for comparison (diagnostic-local).
+          diagMaxAngle = angle === null ? diagMaxAngle : Math.max(diagMaxAngle ?? -Infinity, angle);
+          X('xMax', diagMaxAngle === null || !Number.isFinite(diagMaxAngle) ? '—' : diagMaxAngle.toFixed(1) + '°');
+
+          // Body alignment analysis.
+          const align = alignmentAnalyzer.analyse({
+            landmarks,
+            videoWidth: video.videoWidth,
+            videoHeight: video.videoHeight,
+            currentAngleDeg: angle,
+            now: t(),
+          });
+          X('xIncl', align.torsoInclinationDeg === null ? '—' : align.torsoInclinationDeg.toFixed(1) + '°');
+          X('xElev', align.shoulderElevationFraction === null ? '—' : align.shoulderElevationFraction.toFixed(3));
+          X('xAlign', align.id);
+
+          // Experimental 3D: world landmarks come from the SAME MediaPipe
+          // result (read here, dev-only; no production interface change).
+          const wl3d = result.worldLandmarks && result.worldLandmarks[0];
+          worldLandmarks = wl3d ?? null;
+          // Same-observation image landmarks (result.landmarks[0]) feed the
+          // conservative visibility fallback for the world landmarks.
+          const r3d = computeShoulderAngle3d(worldLandmarks, side, {
+            imageLandmarks: landmarks ?? undefined,
+          });
+          const comparison = compareAngles2d3d(angle, r3d.angleDeg);
+          X('x2d', comparison.angle2dDeg === null ? '—' : comparison.angle2dDeg.toFixed(1) + '°');
+          X('x3d', comparison.angle3dDeg === null ? '—' : comparison.angle3dDeg.toFixed(1) + '°');
+          X('xDiff', comparison.differenceDeg === null ? '—' : comparison.differenceDeg.toFixed(1) + '°');
+          const orient = observeBodyOrientation(worldLandmarks, {
+            imageLandmarks: landmarks ?? undefined,
+          });
+          X('xRot', orient.rotationDeg === null ? '—' : orient.rotationDeg.toFixed(1) + '° (' + orient.id + ')');
+
+          // Record the sample LAST, with every experimental value computed
+          // from THIS observation (never stale live values).
+          recorder.record({
+            timestamp: t(),
+            latencyMs: latency,
+            trackingValid: vis,
+            angleDeg: angle,
+            stationary: stationaryActive,
+            experimental: {
+              angle3dDeg: r3d.angleDeg,
+              repetitionCount: repResult.repetitionCount,
+              repetitionPhase: repResult.phase,
+              torsoInclinationDeg: align.torsoInclinationDeg,
+              shoulderElevationFraction: align.shoulderElevationFraction,
+              alignmentObservation: align.id,
+              referenceInclinationDiffDeg: null, // no reference loaded on this page
+              orientationRotationDeg: orient.rotationDeg,
+              stablePeakDeg: peakEstimator.state.stablePeakDeg,
+              maxAngleDeg:
+                diagMaxAngle === null || !Number.isFinite(diagMaxAngle)
+                  ? null
+                  : diagMaxAngle,
+            },
+          });
+          // ----------------------------------------------------------------
           // Draw the live skeleton overlay.
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           drawSkeleton(ctx, landmarks, { mirrored: true });
@@ -333,6 +472,12 @@
       stationaryBtn.style.borderColor = stationaryActive ? '#f0883e' : '#30363d';
     });
 
+    document.getElementById('xRepReset').addEventListener('click', () => {
+      if (repRecognizer) repRecognizer.reset();
+      if (peakEstimator) peakEstimator.reset();
+      diagMaxAngle = null;
+    });
+
     stopBtn.addEventListener('click', () => {
       teardownCameraSession(loop, pose, camera);
       loop = null; pose = null; camera = null;
@@ -343,6 +488,7 @@
       setStatus('Stopped. Export CSV/JSON for the benchmark record.', 'ok');
       stopBtn.disabled = true;
       stationaryBtn.disabled = true;
+      document.getElementById('xRepReset').disabled = true;
       stationaryBtn.textContent = 'Start Stationary Measurement';
       stationaryBtn.style.borderColor = '#30363d';
       stationaryActive = false;
@@ -355,6 +501,12 @@
     resetBtn.addEventListener('click', () => {
       recorder = null; lastReport = null;
       cameraInitMs = null; modelInitMs = null; modelLoadMode = null; lastAngle = null;
+      repRecognizer = null; peakEstimator = null; alignmentAnalyzer = null;
+      worldLandmarks = null; diagMaxAngle = null;
+      for (const id of ['xReps','xPhase','xRepAvail','xIncl','xElev','xAlign','xMax','xStablePeak','xCand','x2d','x3d','xDiff','xRot']) {
+        X(id, '—');
+      }
+      document.getElementById('xRepReset').disabled = true;
       visRow.innerHTML = ''; guideEl.textContent = '—';
       setStatus('Reset. Start a new session.', 'ok');
       csvBtn.disabled = true; jsonBtn.disabled = true;
@@ -371,7 +523,7 @@
       if (!lastReport) return;
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       download(`defrost-diagnostics-${modelSelect.value}-${stamp}.json`,
-        reportToJson(lastReport), 'application/json');
+        reportToJson(lastReport, recorder?.collectedSamples), 'application/json');
     });
 
   </script>

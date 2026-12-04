@@ -90,6 +90,43 @@ export type {
   PoseModelVariant,
   PoseModelDescriptor,
 } from './poseDetection';
+export { RepetitionRecognizer, DEFAULT_REPETITION_CONFIG } from './repetitionRecognition';
+export type {
+  RepetitionPhase,
+  RepetitionConfig,
+  RepetitionResult,
+  RepetitionObservation,
+} from './repetitionRecognition';
+export { StablePeakEstimator, DEFAULT_STABLE_PEAK_CONFIG } from './stablePeakEstimator';
+export type { StablePeakConfig, StablePeakState } from './stablePeakEstimator';
+export {
+  computeTorsoGeometry,
+  torsoInclinationDeg,
+  shoulderElevationFraction,
+  shoulderLineInclinationDeg,
+  compareReferenceAlignment,
+  AlignmentObservationFilter,
+  BodyAlignmentAnalyzer,
+  DEFAULT_ALIGNMENT_CONFIG,
+} from './bodyAlignment';
+export type {
+  AlignmentPoint,
+  TorsoGeometry,
+  AlignmentConfig,
+  AlignmentObservation,
+  AlignmentObservationId,
+} from './bodyAlignment';
+export {
+  computeShoulderAngle3d,
+  observeBodyOrientation,
+  compareAngles2d3d,
+} from './pose3d';
+export type {
+  WorldLandmark,
+  Angle3dResult,
+  OrientationObservation,
+  AngleComparison2d3d,
+} from './pose3d';
 export { StableReferenceCapture } from './stableReferenceCapture';
 export type {
   CaptureWindowFrame,
