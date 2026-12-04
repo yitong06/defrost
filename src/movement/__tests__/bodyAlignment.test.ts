@@ -291,6 +291,47 @@ describe('regression (review checkpoint): persistence requires continuity', () =
     expect(f.current).toBe('unavailable');
   });
 
+  it('regression (final checkpoint): complete freeze with NO observations cannot satisfy persistence', () => {
+    // The confirmed hole: a complete camera freeze emits NOTHING (no
+    // update() calls, no 'unavailable' observation). A pre-freeze
+    // candidate plus one post-freeze frame of the SAME id must NOT
+    // publish from elapsed wall-clock time alone — the gap resets the
+    // candidate's persistence window.
+    const f = new AlignmentObservationFilter(500);
+    expect(f.update('aligned', 1000)).toBe('unavailable');
+    expect(f.update('aligned', 1500)).toBe('aligned'); // qualified
+    // One inclined frame (candidate starts)…
+    f.update('torso-inclined', 1600);
+    // COMPLETE freeze: no update() calls for 10 seconds.
+    // One post-freeze inclined frame: the 10 s gap must reset the
+    // candidate window, so this single frame cannot publish.
+    expect(f.update('torso-inclined', 11600)).toBe('aligned');
+    // Sustained post-freeze observations qualify normally.
+    expect(f.update('torso-inclined', 11700)).toBe('aligned');
+    expect(f.update('torso-inclined', 11800)).toBe('aligned');
+    expect(f.update('torso-inclined', 12200)).toBe('torso-inclined');
+  });
+
+  it('a gap within the tolerance preserves the candidate window', () => {
+    const f = new AlignmentObservationFilter(500);
+    expect(f.update('aligned', 1000)).toBe('unavailable');
+    expect(f.update('aligned', 1500)).toBe('aligned');
+    // 600 ms between updates (within the 1000 ms gap tolerance):
+    // continuity is preserved; persistence accumulates normally.
+    f.update('torso-inclined', 2100);
+    expect(f.update('torso-inclined', 2200)).toBe('aligned');
+    expect(f.update('torso-inclined', 2700)).toBe('torso-inclined'); // 600+600=1200ms window
+  });
+
+  it('stale (backwards) timestamps do not corrupt the gap tracking', () => {
+    const f = new AlignmentObservationFilter(500);
+    f.update('aligned', 1000);
+    f.update('aligned', 1500);
+    // A backwards timestamp: not a gap; ignored for continuity purposes.
+    f.update('aligned', 1200);
+    expect(f.current).toBe('aligned');
+  });
+
   it('the analyzer pipeline reports unavailable during a camera freeze (no landmarks)', () => {
     const a = new BodyAlignmentAnalyzer();
     let now = 1000;

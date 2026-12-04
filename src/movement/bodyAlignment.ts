@@ -307,17 +307,54 @@ export function compareReferenceAlignment(options: {
  * 'unavailable' immediately when measurement is lost (safety over
  * continuity for UNAVAILABLE data; continuity only for MESSAGE STABILITY).
  */
+/**
+ * Default maximum tolerated gap (ms) between consecutive update() calls.
+ * Mirrors the engine's other observation-gap tolerances (repetition
+ * recogniser, stable-peak estimator): beyond it, the caller's stream was
+ * interrupted (camera freeze / tracking loss with no observations at
+ * all) and continuity is broken.
+ */
+export const DEFAULT_ALIGNMENT_MAX_GAP_MS = 1000;
+
 export class AlignmentObservationFilter {
   private candidateId: AlignmentObservationId = 'unavailable';
   private candidateStart = 0;
   private publishedId: AlignmentObservationId = 'unavailable';
+  private lastUpdateTimestamp: number | null = null;
   private readonly persistenceMs: number;
+  private readonly maxGapMs: number;
 
-  constructor(persistenceMs: number) {
+  /**
+   * @param persistenceMs observation persistence requirement.
+   * @param maxGapMs maximum tolerated gap between consecutive update()
+   *   calls (default 1000). A LARGER gap — e.g. a complete camera freeze
+   *   where NO observations arrive, not even 'unavailable' — breaks
+   *   continuity and resets the candidate, so elapsed time alone can
+   *   never satisfy the persistence duration.
+   */
+  constructor(persistenceMs: number, maxGapMs = DEFAULT_ALIGNMENT_MAX_GAP_MS) {
     this.persistenceMs = Math.max(0, persistenceMs);
+    this.maxGapMs = Math.max(0, maxGapMs);
   }
 
   update(id: AlignmentObservationId, now: number): AlignmentObservationId {
+    // COMPLETE-FREEZE protection: when no update() calls occurred for
+    // longer than maxGapMs (a camera freeze emits nothing at all), the
+    // observation stream was interrupted — reset the candidate start so
+    // a long timestamp gap cannot satisfy persistence by itself.
+    if (
+      this.lastUpdateTimestamp !== null &&
+      now - this.lastUpdateTimestamp > this.maxGapMs
+    ) {
+      this.candidateStart = now;
+      if (this.candidateId === 'unavailable') {
+        // Keep unavailable published (it was already honest).
+      } else {
+        // The pre-freeze candidate no longer has continuous evidence:
+        // restart its persistence window from this observation.
+      }
+    }
+    this.lastUpdateTimestamp = now;
     // An 'unavailable' observation is an INTERRUPTION: it resets the
     // candidate's start time immediately, so a prolonged camera freeze
     // cannot let mere elapsed wall-clock time qualify a later

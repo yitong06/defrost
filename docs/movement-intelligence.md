@@ -162,7 +162,7 @@ acos clamped for numerical stability.
 | Level | Meaning | Status |
 |---|---|---|
 | 1. Implemented | Code exists, typed, exported | All modules above |
-| 2. Automated verification | Unit tests on synthetic data | **304/304 passing** (202 pre-existing + 102: repetition 27, stable peak 19, alignment 29, pose3d 25 incl. world-visibility gates, diagnostics 4) |
+| 2. Automated verification | Unit tests on synthetic data | **307/307 passing**. Test-count history: Phase 2 starting baseline 202; initial Phase 2 implementation 280 (+78); final review checkpoint 304 (+24); final targeted verification 307 (+3: complete-freeze gap protection). Total Phase 2 additions: 105 (repetition 27, stable peak 19, alignment 32, pose3d 25 incl. world-visibility gates, diagnostics 4) |
 | 3. Browser loading verification | Modules transpile + page serves | Diagnostics page + all modules HTTP 200 |
 | 4. Real-camera validation | Genuine measurements | **NONE PERFORMED** |
 | 5. Patient-facing integration | In the production website | **NONE — all Phase 2 features are experimental and isolated** |
