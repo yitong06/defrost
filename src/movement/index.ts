@@ -71,6 +71,12 @@ export type {
   PositioningGuidance,
   PositioningGuidanceId,
 } from './positioningGuidance';
+export {
+  OneEuroFilter,
+  LandmarkSmoother,
+  DEFAULT_ONE_EURO_CONFIG,
+} from './oneEuroFilter';
+export type { OneEuroFilterConfig } from './oneEuroFilter';
 export { isMeasurementFresh, MEASUREMENT_FRESHNESS_MS } from './measurementFreshness';
 export {
   DiagnosticsRecorder,

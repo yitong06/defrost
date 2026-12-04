@@ -137,6 +137,47 @@ image landmarks from the same frame as the fallback.
 zero-length (degenerate) vectors → null, never a fabricated value;
 acos clamped for numerical stability.
 
+## 5. Landmark visual smoothing (`oneEuroFilter.ts`)
+
+**Purpose:** reduce visible skeleton jitter (shaking landmarks) while
+remaining responsive during intentional movement. **VISUAL RENDERING
+ONLY** — the shoulder angle, reference capture, repetition recognition
+and session summaries continue to consume raw observations.
+
+**Root cause it addresses (confirmed by code inspection):** raw
+MediaPipe landmark coordinates flowed directly into every skeleton
+renderer (CameraScreen, cv-test, diagnostics) with no landmark-level
+smoothing anywhere; the only smoothing in the engine was the
+5-frame angle average; the MediaPipe Tasks Vision API exposes no
+built-in landmark smoothing option.
+
+**Algorithm:** the One Euro Filter (Casiez/Roussel/Vogel, CHI 2012) —
+a speed-adaptive low-pass filter: heavy smoothing at low speed
+(stationary → jitter vanishes), light smoothing at high speed
+(movement → no lag). One independent filter per axis per landmark;
+timestamps drive the adaptive cutoff (variable FPS safe); visibility
+is passed through unsmoothed (reliability gating stays honest).
+
+**Safety:** unreliable or non-finite landmarks pass through RAW and
+reset their filters (nothing is invented, interpolated or held);
+tracking loss resets everything (no stale skeletons); landmark-count
+changes (model/session switch) reset everything; input arrays are
+never mutated; duplicate/regressed timestamps are ignored.
+
+**Defaults (ENGINEERING PARAMETERS — tune on the diagnostics page):**
+minCutoff 1.0 Hz, beta 0.007, dCutoff 1.0 Hz.
+
+**Manual verification record (genuine, honest):**
+- QUALITATIVE: 4 Dec 2026 — real-camera testing on
+  `sandbox/diagnostics.html` by Yi Tong confirmed the skeletal
+  landmarks follow movements more smoothly with the filter enabled.
+  Initial visual improvement confirmed and accepted.
+- QUANTITATIVE: jitter measurements and detailed parameter
+  benchmarking (including Lite vs Full with identical filter settings)
+  remain PENDING — no numeric jitter-reduction claim is made from
+  real-camera testing. Unit-test evidence (synthetic data, seeded
+  noise) shows >90% stationary-jitter variance reduction.
+
 ## Configuration summary (all experimental defaults)
 
 | Module | Parameters |
