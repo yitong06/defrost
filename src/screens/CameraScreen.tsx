@@ -6,6 +6,7 @@ import { MovementLoop, teardownCameraSession } from '../movement/movementLoop';
 import { drawSkeleton } from '../movement/skeletonRenderer';
 import { computeGhostPoints, drawGhostSkeleton } from '../movement/ghostOverlay';
 import { buildMovementComparison } from '../movement/movementComparison';
+import { LandmarkSmoother } from '../movement/oneEuroFilter';
 import type {
   Landmark,
   MovementObservation,
@@ -16,6 +17,7 @@ import { Card } from '../components/Card';
 
 interface CameraScreenProps {
   reference: ReferencePoseRecord | null;
+  referenceVideoUrl: string | null;
   onBackToHome: () => void;
   onSetUpReference: () => void;
 }
@@ -41,14 +43,22 @@ function formatAngle(value: number | null): string {
   return value === null || !Number.isFinite(value) ? '-' : `${Math.round(value)}°`;
 }
 
-export function CameraScreen({ reference, onBackToHome, onSetUpReference }: CameraScreenProps) {
+export function CameraScreen({
+  reference,
+  referenceVideoUrl,
+  onBackToHome,
+  onSetUpReference,
+}: CameraScreenProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const replayVideoRef = useRef<HTMLVideoElement | null>(null);
   // Engine objects live in refs so cleanup never depends on React state.
   const loopRef = useRef<MovementLoop | null>(null);
   const poseRef = useRef<PoseDetectionEngine | null>(null);
   const cameraRef = useRef<CameraStream | null>(null);
   const movementRef = useRef<MovementEngine | null>(null);
+  // Visual-only landmark smoothing (One Euro Filter); measurements stay raw.
+  const smootherRef = useRef<LandmarkSmoother | null>(null);
   // Frame data kept out of React state: the draw loop reads it every frame.
   const landmarksRef = useRef<Landmark[] | null>(null);
   const observationRef = useRef<MovementObservation | null>(null);
@@ -62,7 +72,11 @@ export function CameraScreen({ reference, onBackToHome, onSetUpReference }: Came
   const handleObservation = useCallback(
     (observation: MovementObservation, landmarks: Landmark[] | null) => {
       observationRef.current = observation;
-      landmarksRef.current = landmarks;
+      // Measurements (observations, angles, comparison) keep RAW landmarks;
+      // only the DRAWING input is smoothed, per the engine integration doc.
+      landmarksRef.current = smootherRef.current
+        ? smootherRef.current.smooth(landmarks, performance.now())
+        : landmarks;
       setCurrentAngle(observation.angle?.valueDeg ?? null);
       if (observation.tracking.status !== 'ok') {
         setStatusMessage(
@@ -103,6 +117,7 @@ export function CameraScreen({ reference, onBackToHome, onSetUpReference }: Came
         });
         movementRef.current = movement;
         movement.start();
+        smootherRef.current = new LandmarkSmoother();
 
         const loop = new MovementLoop({
           video,
@@ -121,6 +136,8 @@ export function CameraScreen({ reference, onBackToHome, onSetUpReference }: Came
         poseRef.current = null;
         cameraRef.current = null;
         movementRef.current = null;
+        smootherRef.current?.reset();
+        smootherRef.current = null;
         setError({ code: err instanceof CameraError ? err.code : 'unknown' });
       }
     }
@@ -136,6 +153,8 @@ export function CameraScreen({ reference, onBackToHome, onSetUpReference }: Came
       poseRef.current = null;
       cameraRef.current = null;
       movementRef.current = null;
+      smootherRef.current?.reset();
+      smootherRef.current = null;
       landmarksRef.current = null;
       observationRef.current = null;
     };
@@ -207,6 +226,8 @@ export function CameraScreen({ reference, onBackToHome, onSetUpReference }: Came
     poseRef.current = null;
     cameraRef.current = null;
     movementRef.current = null;
+    smootherRef.current?.reset();
+    smootherRef.current = null;
     onBackToHome();
   }
 
@@ -315,6 +336,32 @@ export function CameraScreen({ reference, onBackToHome, onSetUpReference }: Came
               <p className="text-lg text-emerald-700">Tracking</p>
             )}
           </Card>
+          {referenceVideoUrl ? (
+            <Card>
+              <p className="text-lg font-medium text-slate-800">
+                Watch your movement
+              </p>
+              <p className="mt-1 text-base text-slate-500">
+                The movement your physiotherapist approved. Follow along at your own
+                comfortable pace.
+              </p>
+              <video
+                ref={replayVideoRef}
+                src={referenceVideoUrl}
+                controls
+                playsInline
+                muted
+                className="mt-3 w-full rounded-xl bg-slate-900"
+              />
+            </Card>
+          ) : reference ? (
+            <Card>
+              <p className="text-base text-slate-500">
+                Your saved reference is still shown as an outline. To also see the
+                movement video during sessions, upload it again from “My reference”.
+              </p>
+            </Card>
+          ) : null}
           <Button
             onClick={handleStopSession}
             className="w-full bg-rose-600 text-white hover:bg-rose-700"

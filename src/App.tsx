@@ -16,6 +16,9 @@ function AppShell() {
   const [route, setRoute] = useState<RouteName>('home');
   const [comingSoonTitle, setComingSoonTitle] = useState('');
   const [reference, setReference] = useState<ReferencePoseRecord | null>(null);
+  // In-memory blob URL of the uploaded reference video: it cannot survive a
+  // page refresh; the saved landmark reference does (localStorage mock).
+  const [referenceVideoUrl, setReferenceVideoUrl] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -36,8 +39,9 @@ function AppShell() {
     setRoute(next);
   }
 
-  function handleReferenceSaved(record: ReferencePoseRecord) {
+  function handleReferenceSaved(record: ReferencePoseRecord, videoUrl: string | null) {
     setReference(record);
+    setReferenceVideoUrl(videoUrl);
   }
 
   return (
@@ -54,6 +58,7 @@ function AppShell() {
       {route === 'camera' && (
         <CameraScreen
           reference={reference}
+          referenceVideoUrl={referenceVideoUrl}
           onBackToHome={() => setRoute('home')}
           onSetUpReference={() => setRoute('set-reference')}
         />
