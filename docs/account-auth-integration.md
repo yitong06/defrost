@@ -1,0 +1,173 @@
+# Account Authentication Integration (Member 3 → Member 2)
+
+For **Abigail**. Permanent patient accounts (email/password) now exist
+alongside anonymous guest access. Everything lives in `src/services/auth.ts`;
+import nothing else for authentication.
+
+## Available functions (TypeScript signatures)
+
+```ts
+// Existing contract — UNCHANGED for all current consumers.
+ensureSignedIn(): Promise<User>
+currentPatientId(): string | null
+
+// New — permanent accounts.
+type AuthMethod = 'anonymous' | 'password';
+
+interface AccountStatus {
+  uid: string;
+  method: AuthMethod;
+  email: string | null;
+  isAnonymous: boolean;
+}
+
+interface SignInOptions {
+  confirmDiscardGuest?: { guestUid: string }; // REQUIRED to leave a guest session
+}
+
+getAccountStatus(): AccountStatus | null
+waitForAuthRestoration(): Promise<void>
+subscribeToAuthState(onChange: (status: AccountStatus | null) => void): () => void
+registerAccount(email: string, password: string): Promise<User>
+upgradeGuestAccount(email: string, password: string): Promise<User>
+signInToAccount(email: string, password: string, options?: SignInOptions): Promise<User>
+signOutPatient(): Promise<void>
+resumeGuestAccess(): Promise<User>
+sendPasswordReset(email: string): Promise<void>
+
+class AuthError extends Error {
+  readonly code: AuthErrorCode; // machine-readable, for switch statements
+}
+```
+
+Every promise rejects with an `AuthError` whose `message` is already
+patient-friendly — you can display it directly. `code` is for routing.
+
+## Authentication states
+
+| State | `getAccountStatus()` | How the patient got here |
+|---|---|---|
+| Guest (onboarding) | `{ uid, method: 'anonymous', isAnonymous: true, email: null }` | Opened the app; auto-created |
+| Guest restored | same shape, SAME uid | Returning in the same browser |
+| Upgraded | `{ uid, method: 'password', isAnonymous: false, email }` | Guest ran the upgrade flow — **uid unchanged, all records kept** |
+| Signed-in permanent | same shape | Login, or returning browser session |
+| Signed out | `null` | Explicit logout — see below |
+
+## Recommended flows
+
+### Guest onboarding (default — unchanged)
+
+Do nothing. First data access triggers `ensureSignedIn()` exactly as today.
+Recommended: surface a gentle "Keep my progress" prompt on the home screen
+after the guest completes their first session — it opens the upgrade flow.
+
+### Registration (patient is SIGNED OUT)
+
+```ts
+await registerAccount(email, password); // signs in immediately
+```
+If a guest session is active this rejects with `register-while-guest` —
+offer the UPGRADE flow instead (below).
+
+### Account upgrading (the primary "keep my progress" path)
+
+```ts
+// Guest is signed in (isAnonymous: true).
+try {
+  await upgradeGuestAccount(email, password);
+  // Success: SAME uid — references, sessions, diary, sequences all intact.
+} catch (err) {
+  // AuthError; the guest identity and ALL its data are untouched.
+}
+```
+
+### Login while a guest session is active (the progress-loss warning)
+
+`signInToAccount` REJECTS with `guest-switch-confirmation-required` while a
+guest is signed in. Your warning dialog should explain that progress recorded
+under the guest uid will NOT be available after switching, and offer
+**"Upgrade instead"** as the preferred action. If the patient explicitly
+confirms, re-call with the CURRENT guest uid:
+
+```ts
+const status = getAccountStatus();
+if (status?.isAnonymous) {
+  const confirmed = await showGuestProgressLossDialog(status.uid); // your UI
+  if (!confirmed) return;
+  await signInToAccount(email, password, { confirmDiscardGuest: { guestUid: status.uid } });
+}
+```
+The confirmation must be captured from the CURRENT `getAccountStatus()` —
+a stale uid from an earlier guest is rejected by the service.
+
+### Sign-out behaviour (expected frontend behaviour after logout)
+
+`signOutPatient()` clears the local session. After it:
+
+- `getAccountStatus()` returns `null`; `currentPatientId()` returns `null`.
+- **`ensureSignedIn()` will NOT auto-create a new guest.** Existing data
+  flows (DataApi, Share with physio, sequence save) will surface the
+  `signed-out` error until the patient signs in or resumes guest access.
+- Show a logged-out screen with exactly two actions: **Sign in** and
+  **Continue as guest** (`resumeGuestAccess()` — creates a FRESH anonymous
+  identity; it does not recover the previous guest's records).
+
+## Concurrency & session-safety rules for the frontend
+
+1. **Block account switching during activity**: do not allow login, logout,
+   registration or upgrade while an exercise session is running, a reference
+   recording is in progress, or patient-data writes are pending. The service
+   rejects overlapping auth operations with `operation-in-progress`, but the
+   UI should prevent the situation (disable account controls on the camera
+   and recording screens).
+2. **On identity change, clear patient-specific UI state**: subscribe with
+   `subscribeToAuthState` and, on a uid change, reset all cached records,
+   dashboard state, diary lists and the loaded movement reference, then
+   re-fetch for the new uid — otherwise the UI can display (or save!)
+   another identity's information.
+3. `waitForAuthRestoration()` before first paint of auth-dependent UI avoids
+   a guest/permanent flash on reload.
+
+### React hook example
+
+```tsx
+function useAccountStatus(): AccountStatus | null {
+  const [status, setStatus] = useState<AccountStatus | null>(() => getAccountStatus());
+  useEffect(() => subscribeToAuthState(setStatus), []);
+  return status;
+}
+```
+
+## Error codes → UI routing
+
+| `AuthError.code` | Suggested UI |
+|---|---|
+| `email-already-in-use` | "This email is registered — sign in instead?" → login flow |
+| `wrong-password` / `user-not-found` | show message (already friendly) |
+| `weak-password` | show message |
+| `invalid-email` | inline field error |
+| `too-many-requests` | show message + retry later |
+| `network-request-failed` | show message + retry |
+| `operation-in-progress` | disable submit until settle (should be rare) |
+| `guest-switch-confirmation-required` | progress-loss dialog (flow above) |
+| `guest-session-required` | route to guest onboarding first |
+| `register-while-guest` | route to upgrade flow |
+| `signed-out` | logged-out screen (sign in / continue as guest) |
+| `unknown` | generic retry message |
+
+## Privacy notes (honest, for your copy)
+
+- Anonymous records **may remain in Firebase** after a patient loses access
+  to their browser identity (cleared storage, signed out and switched
+  accounts, abandoned device). **They are not harmless**: they are
+  potentially sensitive rehabilitation data the patient can no longer reach.
+  This phase implements **no automatic deletion and no account migration** —
+  that is a deliberate future decision for the team.
+- Passwords are handled exclusively by Firebase Authentication: never
+  logged, never written to Firestore, never kept in custom browser storage.
+
+## Untested here
+
+The emulator suite (`auth.emulator.test.ts`) and unit suite (`auth.test.ts`)
+cover the service; frontend wiring (dialogs, blocking, state clearing) is
+yours to verify on device.
