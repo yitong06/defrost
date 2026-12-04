@@ -67,12 +67,16 @@ export function CameraScreen({
   // Frame data kept out of React state: the draw loop reads it every frame.
   const landmarksRef = useRef<Landmark[] | null>(null);
   const observationRef = useRef<MovementObservation | null>(null);
+  // Session guide player, held in a ref so control buttons can reach it.
+  const seqPlayerRef = useRef<GhostSequencePlayer | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<CameraErrorState | null>(null);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [currentAngle, setCurrentAngle] = useState<number | null>(null);
+  // Whether the animated guide is playing (pause/restart control).
+  const [playbackPlaying, setPlaybackPlaying] = useState(true);
 
   const handleObservation = useCallback(
     (observation: MovementObservation, landmarks: Landmark[] | null) => {
@@ -190,11 +194,16 @@ export function CameraScreen({
   // Animated ghost (Follow Yourself 2.0): when a recorded sequence is
   // available it plays through the GhostSequencePlayer and aligns via the
   // SAME static-ghost transform; the static record is the fallback.
+  // The guide LOOPS during a guided session: a play-once reference would
+  // freeze on its final frame seconds into the session, leaving the patient
+  // without a guide. The patient follows at their own pace — playback does
+  // not sync to them (the engine's phase synchronisation is future work).
   useEffect(() => {
     let rafId: number | null = null;
-    // Play-once per mount (doc: loop is preview-only); a fresh player per
-    // session, separate from any preview player on the reference screen.
-    const seqPlayer = sequence ? new GhostSequencePlayer(sequence) : null;
+    // A fresh player per session, separate from any preview player on the
+    // reference screen.
+    const seqPlayer = sequence ? new GhostSequencePlayer(sequence, { loop: true }) : null;
+    seqPlayerRef.current = seqPlayer;
     if (seqPlayer?.isLoaded) seqPlayer.play();
 
     function draw() {
@@ -383,6 +392,47 @@ export function CameraScreen({
               <p className="text-lg text-emerald-700">Tracking</p>
             )}
           </Card>
+          {sequence && (
+            <Card>
+              <p className="text-lg font-medium text-slate-800">Your guide</p>
+              <p className="mt-1 text-base text-slate-500">
+                The green outline on your camera follows your recorded movement. Follow
+                along at your own comfortable pace.
+              </p>
+              <div className="mt-3 flex gap-3">
+                {playbackPlaying ? (
+                  <Button
+                    onClick={() => {
+                      seqPlayerRef.current?.pause();
+                      setPlaybackPlaying(false);
+                    }}
+                    className="flex-1 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+                  >
+                    Pause guide
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={() => {
+                      seqPlayerRef.current?.play();
+                      setPlaybackPlaying(true);
+                    }}
+                    className="flex-1 bg-sky-700 text-white hover:bg-sky-800"
+                  >
+                    Play guide
+                  </Button>
+                )}
+                <Button
+                  onClick={() => {
+                    seqPlayerRef.current?.restart();
+                    setPlaybackPlaying(true);
+                  }}
+                  className="flex-1 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+                >
+                  Restart
+                </Button>
+              </div>
+            </Card>
+          )}
           {referenceVideoUrl ? (
             <Card>
               <p className="text-lg font-medium text-slate-800">
