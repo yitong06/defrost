@@ -6,19 +6,26 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // service's logout-preference persistence can use (production code falls
 // back to in-memory when storage is unavailable; the stub lets tests verify
 // the persistent behaviour deterministically).
+//
+// The backing Map is declared SEPARATELY and referenced directly by the
+// stub's methods — `this` inside an object literal passed to vi.stubGlobal
+// is inferred as {} by TypeScript, so this.store would not compile. The
+// Map lives at module scope so vi.hoisted/vi.mock factories and every test
+// share one storage instance.
+const localStorageStore = new Map<string, string>();
+
 vi.stubGlobal('localStorage', {
-  store: new Map<string, string>(),
   getItem(key: string): string | null {
-    return this.store.get(key) ?? null;
+    return localStorageStore.get(key) ?? null;
   },
   setItem(key: string, value: string): void {
-    this.store.set(key, value);
+    localStorageStore.set(key, value);
   },
   removeItem(key: string): void {
-    this.store.delete(key);
+    localStorageStore.delete(key);
   },
   clear(): void {
-    this.store.clear();
+    localStorageStore.clear();
   },
 });
 
