@@ -1,0 +1,251 @@
+rules_version = '2';
+
+// Member 3 (Yonghee) — DeFrost Firestore security rules.
+// Patients access ONLY their own subcollections under users/{uid}.
+// No public reads, no unauthenticated access, no other collections exist.
+//
+// Field allow-lists mirror the write shapes in src/services/records.ts and
+// src/movement/types.ts exactly:
+//   reference/current = ReferencePoseRecord + serverCreatedAt
+//   sessions/{id}     = SessionSummaryRecord  + serverTimestamp
+//   painDiary/{id}    = PainDiaryEntry       + serverTimestamp
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // userId is passed explicitly — it is only in scope inside a
+    // users/{userId} match block.
+    function isOwnPatientData(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isNumber(v) {
+      return v is number;
+    }
+
+    function isPainScore(v) {
+      return (v == null || (isNumber(v) && v >= 0 && v <= 10));
+    }
+
+    function isAngleDeg(v) {
+      return isNumber(v) && v >= 0 && v <= 360;
+    }
+
+    // Only serverTimestamp()/serverCreatedAt() sentinel writes are accepted
+    // for the server-time fields; a client cannot forge the value.
+    function isServerTimestampSentinel() {
+      return request.resource.data.serverTimestamp == request.time;
+    }
+
+    function isServerCreatedAtSentinel() {
+      return request.resource.data.serverCreatedAt == request.time;
+    }
+
+    // Exact key set for a brand-new document (resource.data is empty).
+    function newDocHasOnly(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function optionalString(fields, key) {
+      return !(key in fields) || fields[key] is string;
+    }
+
+    function isLandmark(l) {
+      return l is map
+        && l.keys().hasOnly(['x', 'y', 'z', 'visibility'])
+        && l.x is number
+        && l.y is number
+        && l.z is number
+        && l.visibility is number
+        && l.visibility >= 0
+        && l.visibility <= 1;
+    }
+
+    // Rules cannot loop over list elements; validate size plus a sample of
+    // the first and last elements (the engine always emits uniform landmarks).
+    function validLandmarks() {
+      return request.resource.data.landmarks is list
+        && request.resource.data.landmarks.size() > 0
+        && request.resource.data.landmarks.size() <= 33
+        && isLandmark(request.resource.data.landmarks[0])
+        && isLandmark(request.resource.data.landmarks[request.resource.data.landmarks.size() - 1]);
+    }
+
+    // Sampled validation for a MovementSequenceFrame: a map with exactly the
+    // three frame keys, a 33-element landmark list, finite numbers, and a
+    // sampled landmark carrying the four numeric fields. Rules cannot loop
+    // over every frame/landmark — samples + client-side full validation.
+    function isSampledFrameValid(frame) {
+      return frame is map
+        && frame.keys().hasOnly(['elapsedMs', 'landmarks', 'angleDeg'])
+        && frame.elapsedMs is number
+        && frame.elapsedMs >= 0
+        && frame.angleDeg is number
+        && frame.angleDeg >= 0
+        && frame.angleDeg <= 360
+        && frame.landmarks is list
+        && frame.landmarks.size() == 33
+        && isLandmark(frame.landmarks[0])
+        && isLandmark(frame.landmarks[32]);
+    }
+
+    match /users/{userId} {
+      allow read, write: if false; // container doc itself unused
+
+      // Single active movement reference — replaceable, deletable by owner.
+      match /reference/{docId} {
+        allow read: if isOwnPatientData(userId) && docId == 'current';
+        allow create, update: if isOwnPatientData(userId)
+          && docId == 'current'
+          && newDocHasOnly([
+            'patientId', 'shoulderSide', 'landmarks',
+            'videoWidth', 'videoHeight', 'referenceAngleDeg',
+            'baselineAngle', 'prescribedTargetDeg',
+            'reportedApproval', 'recordedAt', 'serverCreatedAt',
+          ])
+          && request.resource.data.patientId is string
+          && request.resource.data.patientId == userId
+          && request.resource.data.shoulderSide in ['left', 'right']
+          && validLandmarks()
+          && request.resource.data.videoWidth is number
+          && request.resource.data.videoWidth > 0
+          && request.resource.data.videoHeight is number
+          && request.resource.data.videoHeight > 0
+          && isAngleDeg(request.resource.data.referenceAngleDeg)
+          && isAngleDeg(request.resource.data.baselineAngle)
+          && isAngleDeg(request.resource.data.prescribedTargetDeg)
+          && request.resource.data.recordedAt is number
+          && request.resource.data.reportedApproval is map
+          && request.resource.data.reportedApproval.keys().hasOnly(['approved', 'note'])
+          && request.resource.data.reportedApproval.approved is bool
+          && optionalString(request.resource.data.reportedApproval, 'note')
+          && isServerCreatedAtSentinel();
+        // The reference may be withdrawn by its owner (privacy); re-create
+        // is always possible via `create` above.
+        allow delete: if isOwnPatientData(userId) && docId == 'current';
+      }
+
+      // One aggregated summary per completed session.
+      match /sessions/{sessionId} {
+        allow read: if isOwnPatientData(userId);
+        allow create: if isOwnPatientData(userId)
+          && newDocHasOnly([
+            'sessionId', 'shoulderSide', 'maxMeasuredAngleDeg',
+            'baselineAngle', 'prescribedTargetDeg', 'pauseCount',
+            'wasStoppedEarly', 'startedAt', 'endedAt', 'durationSec',
+            'validFrameRatio', 'serverTimestamp',
+          ])
+          && request.resource.data.sessionId is string
+          && request.resource.data.sessionId.size() > 0
+          && request.resource.data.sessionId.size() <= 128
+          && request.resource.data.shoulderSide in ['left', 'right']
+          && (request.resource.data.maxMeasuredAngleDeg == null
+              || isAngleDeg(request.resource.data.maxMeasuredAngleDeg))
+          && isAngleDeg(request.resource.data.baselineAngle)
+          && isAngleDeg(request.resource.data.prescribedTargetDeg)
+          && request.resource.data.pauseCount is number
+          && request.resource.data.pauseCount >= 0
+          && request.resource.data.wasStoppedEarly is bool
+          && request.resource.data.startedAt is number
+          && request.resource.data.endedAt is number
+          && request.resource.data.endedAt >= request.resource.data.startedAt
+          && request.resource.data.durationSec is number
+          && request.resource.data.durationSec >= 0
+          && (request.resource.data.validFrameRatio == null
+              || (isNumber(request.resource.data.validFrameRatio)
+                  && request.resource.data.validFrameRatio >= 0
+                  && request.resource.data.validFrameRatio <= 1))
+          && isServerTimestampSentinel();
+        allow delete: if isOwnPatientData(userId); // owner privacy deletion
+        allow update: if false; // session history is immutable
+      }
+
+      // Pain diary + daily-life activity check-ins.
+      match /painDiary/{entryId} {
+        allow read: if isOwnPatientData(userId);
+        allow create: if isOwnPatientData(userId)
+          && newDocHasOnly([
+            'painBefore', 'painAfter', 'activities',
+            'stopConditionReported', 'note', 'serverTimestamp',
+          ])
+          && isPainScore(request.resource.data.painBefore)
+          && isPainScore(request.resource.data.painAfter)
+          && request.resource.data.activities is map
+          && request.resource.data.stopConditionReported is bool
+          && optionalString(request.resource.data, 'note')
+          && isServerTimestampSentinel();
+        allow delete: if isOwnPatientData(userId); // owner privacy deletion
+        allow update: if false; // diary history is immutable
+      }
+
+      // Animated movement reference (Follow Yourself 2.0) — ONE active
+      // MovementReferenceSequence v1, pinned to docId 'current'.
+      //
+      // LIMITATIONS (documented, deliberate): rules cannot loop over array
+      // elements, so per-frame/per-landmark validation is limited to SAMPLED
+      // structures (first and last frame; one landmark per sampled frame).
+      // Full per-frame validation runs client-side in
+      // src/services/movementSequence.ts (reusing GhostSequencePlayer.validate)
+      // on BOTH save and load. Ownership is fully enforced server-side
+      // regardless of these structural limits.
+      //
+      // Approval (Option A): only patient-approved sequences may be SAVED;
+      // unapproved preview recordings stay in local memory and are never
+      // written. Approval is never inherited — every write must carry it.
+      match /movementSequence/{docId} {
+        allow read: if isOwnPatientData(userId) && docId == 'current';
+        allow create, update: if isOwnPatientData(userId)
+          && docId == 'current'
+          && newDocHasOnly([
+            'version', 'patientId', 'exerciseId', 'shoulderSide',
+            'recordedAt', 'videoWidth', 'videoHeight', 'durationMs',
+            'frames', 'maxAngleDeg', 'baselineAngle', 'prescribedTargetDeg',
+            'reportedApproval', 'serverCreatedAt',
+          ])
+          && request.resource.data.version == 1
+          && request.resource.data.patientId is string
+          && request.resource.data.patientId == userId
+          && request.resource.data.patientId.size() <= 128
+          && request.resource.data.exerciseId is string
+          && request.resource.data.exerciseId.size() > 0
+          && request.resource.data.exerciseId.size() <= 128
+          && request.resource.data.shoulderSide in ['left', 'right']
+          && request.resource.data.recordedAt is number
+          && request.resource.data.videoWidth is number
+          && request.resource.data.videoWidth > 0
+          && request.resource.data.videoHeight is number
+          && request.resource.data.videoHeight > 0
+          && request.resource.data.durationMs is number
+          && request.resource.data.durationMs >= 0
+          && request.resource.data.durationMs <= 60000
+          && isAngleDeg(request.resource.data.maxAngleDeg)
+          && isAngleDeg(request.resource.data.baselineAngle)
+          && isAngleDeg(request.resource.data.prescribedTargetDeg)
+          && request.resource.data.frames is list
+          && request.resource.data.frames.size() >= 20
+          && request.resource.data.frames.size() <= 300
+          // Sampled frame structure: first and last frame must be maps with
+          // exactly the three frame keys and a 33-landmark list whose first
+          // landmark has the four numeric fields.
+          && isSampledFrameValid(request.resource.data.frames[0])
+          && isSampledFrameValid(request.resource.data.frames[request.resource.data.frames.size() - 1])
+          // Approval gate: storage requires explicit patient approval.
+          && request.resource.data.reportedApproval is map
+          && request.resource.data.reportedApproval.keys().hasOnly(['approved', 'note'])
+          && request.resource.data.reportedApproval.approved == true
+          && optionalString(request.resource.data.reportedApproval, 'note')
+          && isServerCreatedAtSentinel();
+        // Owner privacy deletion; re-create is always possible afterwards.
+        allow delete: if isOwnPatientData(userId) && docId == 'current';
+      }
+    }
+
+    // Everything else: denied.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

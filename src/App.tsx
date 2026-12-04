@@ -8,14 +8,15 @@ import { Pause } from './screens/Pause';
 import { CameraScreen } from './screens/CameraScreen';
 import { PainDiary } from './screens/PainDiary';
 import { ComingSoon } from './screens/ComingSoon';
+import { ShareWithPhysio } from './screens/ShareWithPhysio';
 
 export default function App() {
   const [route, setRoute] = useState<RouteName>('home');
   const [comingSoonTitle, setComingSoonTitle] = useState('');
 
   function navigate(next: RouteName) {
-    if (next === 'my-progress' || next === 'share-with-physio') {
-      setComingSoonTitle(next === 'my-progress' ? 'My progress' : 'Share with physio');
+    if (next === 'my-progress') {
+      setComingSoonTitle('My progress');
       setRoute('coming-soon');
       return;
     }
@@ -38,6 +39,9 @@ export default function App() {
           <CameraScreen reference={null} onBackToHome={() => setRoute('home')} />
         )}
         {route === 'pain-diary' && <PainDiary />}
+        {route === 'share-with-physio' && (
+          <ShareWithPhysio onBack={() => setRoute('home')} />
+        )}
         {route === 'coming-soon' && (
           <ComingSoon title={comingSoonTitle} onBack={() => setRoute('home')} />
         )}

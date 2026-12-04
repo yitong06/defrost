@@ -1,11 +1,11 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import type { DataApi } from './types/ui';
-import { createMockDataApi } from './mock/mockDataApi';
+import { createFirebaseDataApi } from './services/firebaseDataApi';
 
 const DataApiContext = createContext<DataApi | null>(null);
 
 export function DataApiProvider({ children }: { children: ReactNode }) {
-  const api = useMemo(() => createMockDataApi(), []);
+  const api = useMemo(() => createFirebaseDataApi(), []);
   return <DataApiContext.Provider value={api}>{children}</DataApiContext.Provider>;
 }
 
