@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, LogOut, Mail, User } from 'lucide-react';
 import { Button } from './Button';
 import type { AccountStatus } from '../services/auth';
@@ -252,9 +253,13 @@ function SignInModal({
     }
   }
 
-  return (
+  // Portaled to document.body: the header uses backdrop-filter, which
+  // turns it into the containing block for fixed-position children —
+  // rendered inline, this modal would position against the 68px header
+  // and be cut in half. The portal keeps it centered in the viewport.
+  return createPortal(
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Sign in"
@@ -429,7 +434,8 @@ function SignInModal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
