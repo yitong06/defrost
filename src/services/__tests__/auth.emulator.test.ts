@@ -8,9 +8,10 @@
 //    are probed with a RAW TCP connectivity check (node:net, bounded
 //    timeout, guaranteed socket cleanup) BEFORE any Firebase code is
 //    imported — TCP reachability is necessary but NOT sufficient.
-// 2. Emulator IDENTITY is verified separately via their documented
-//    emulator REST endpoints; a non-2xx response is reported as an HTTP
-//    error, distinct from connectivity and configuration errors.
+// 2. Emulator IDENTITY is verified via the DOCUMENTED Emulator Hub
+//    discovery endpoint (GET http://127.0.0.1:4400/emulators — see
+//    firebase.google.com/docs/emulator-suite/install_and_configure): the
+//    response must list Auth and Firestore at the expected host/port.
 // 3. The suite runs under the DEMO project id "demo-defrost" — a reserved
 //    emulator-only namespace that cannot resolve to a real project — and
 //    the initialised app's projectId is verified before any operation.
@@ -33,14 +34,16 @@ const AUTH_EMULATOR_PORT = 9099;
 const AUTH_EMULATOR_URL = `http://${AUTH_EMULATOR_HOST}:${AUTH_EMULATOR_PORT}`;
 const FIRESTORE_EMULATOR_HOST = '127.0.0.1';
 const FIRESTORE_EMULATOR_PORT = 8080;
-const FIRESTORE_EMULATOR_URL = `http://${FIRESTORE_EMULATOR_HOST}:${FIRESTORE_EMULATOR_PORT}`;
+const EMULATOR_HUB_URL = 'http://127.0.0.1:4400/emulators';
 const DEMO_PROJECT_ID = 'demo-defrost';
 
 /** Distinguishable failure kinds for the fail-safe preflight. */
 type PreflightFailure =
   | { kind: 'connectivity'; service: string; port: number; cause: string }
-  | { kind: 'identity'; service: string; status: number; body: string }
-  | { kind: 'identity-transport'; service: string; cause: string };
+  | { kind: 'hub-transport'; cause: string }
+  | { kind: 'hub-http'; status: number; body: string }
+  | { kind: 'hub-missing'; service: string }
+  | { kind: 'hub-mismatch'; service: string; actual: string };
 
 /**
  * Raw TCP reachability probe using node:net — bounded timeout, socket
@@ -73,35 +76,68 @@ function probeTcp(
   });
 }
 
+/** An entry from the Hub discovery document, e.g. { host, port, pid }. */
+interface HubEmulatorEntry {
+  host?: unknown;
+  port?: unknown;
+}
+
+interface HubDiscovery {
+  [emulator: string]: HubEmulatorEntry | undefined;
+}
+
 /**
- * Emulator IDENTITY verification via its documented REST endpoint.
- * TCP reachability alone cannot confirm the listener is a Firebase
- * emulator (or the right one). A non-2xx status is an identity/HTTP
- * failure; a transport error after a successful TCP probe is reported
- * separately from connectivity.
+ * Emulator IDENTITY verification via the DOCUMENTED Emulator Hub discovery
+ * endpoint (GET /emulators on the Hub at 127.0.0.1:4400). TCP reachability
+ * alone cannot confirm the listeners are the Firebase emulators or the
+ * expected ones; the Hub is the single authoritative source. Verifies the
+ * Auth and Firestore entries exist AND their host/port match the expected
+ * local configuration.
  */
-async function verifyEmulatorIdentity(
-  service: string,
-  url: string,
-): Promise<void> {
+async function verifyEmulatorsViaHub(): Promise<void> {
   let res: Response;
   try {
-    res = await fetch(url, { signal: AbortSignal.timeout(5_000) });
+    res = await fetch(EMULATOR_HUB_URL, { signal: AbortSignal.timeout(5_000) });
   } catch (err) {
     throw {
-      kind: 'identity-transport',
-      service,
+      kind: 'hub-transport',
       cause: err instanceof Error ? err.message : String(err),
     } satisfies PreflightFailure;
   }
   if (!res.ok) {
     const body = await res.text().catch(() => '<no body>');
+    throw { kind: 'hub-http', status: res.status, body: body.slice(0, 200) } satisfies PreflightFailure;
+  }
+
+  let discovery: HubDiscovery;
+  try {
+    discovery = (await res.json()) as HubDiscovery;
+  } catch (err) {
     throw {
-      kind: 'identity',
-      service,
+      kind: 'hub-http',
       status: res.status,
-      body: body.slice(0, 200),
+      body: `response was not JSON (${err instanceof Error ? err.message : String(err)})`,
     } satisfies PreflightFailure;
+  }
+
+  const expected: Record<string, { host: string; port: number }> = {
+    auth: { host: AUTH_EMULATOR_HOST, port: AUTH_EMULATOR_PORT },
+    firestore: { host: FIRESTORE_EMULATOR_HOST, port: FIRESTORE_EMULATOR_PORT },
+  };
+  for (const [service, want] of Object.entries(expected)) {
+    const entry = discovery[service];
+    if (entry === undefined) {
+      throw { kind: 'hub-missing', service } satisfies PreflightFailure;
+    }
+    const entryHost = typeof entry.host === 'string' ? entry.host : String(entry.host);
+    const entryPort = typeof entry.port === 'number' ? entry.port : Number(entry.port);
+    if (entryHost !== want.host || entryPort !== want.port) {
+      throw {
+        kind: 'hub-mismatch',
+        service,
+        actual: `${entryHost}:${entryPort}`,
+      } satisfies PreflightFailure;
+    }
   }
 }
 
@@ -112,13 +148,23 @@ function describePreflightFailure(f: unknown): string {
       return `CONNECTIVITY failure: ${failure.service} emulator not reachable on port ` +
         `${failure.port} (${failure.cause}). Start both emulators with ` +
         `"npx.cmd firebase emulators:start --only auth,firestore --project demo-defrost".`;
-    case 'identity':
-      return `HTTP failure: ${failure.service} emulator identity check returned ` +
-        `status ${failure.status} (body: ${failure.body}). The port answers but is not ` +
-        `behaving as the expected Firebase emulator.`;
-    case 'identity-transport':
-      return `TRANSPORT failure: ${failure.service} emulator identity check could not ` +
-        `complete (${failure.cause}) after a successful TCP connection.`;
+    case 'hub-transport':
+      return `HUB failure: the Emulator Hub discovery endpoint (${EMULATOR_HUB_URL}) ` +
+        `could not be reached (${failure.cause}). The Hub starts with the emulator ` +
+        `suite — start it with "npx.cmd firebase emulators:start --only auth,firestore ` +
+        `--project demo-defrost".`;
+    case 'hub-http':
+      return `HUB failure: discovery endpoint returned HTTP ${failure.status} ` +
+        `(body: ${failure.body}). The port answers but is not the Emulator Hub.`;
+    case 'hub-missing':
+      return `HUB failure: the discovery document has no "${failure.service}" entry — ` +
+        `that emulator is not running. Start it with ` +
+        `"npx.cmd firebase emulators:start --only auth,firestore --project demo-defrost".`;
+    case 'hub-mismatch':
+      return `CONFIGURATION failure: the Hub reports ${failure.service} at ` +
+        `${failure.actual}, which does not match the expected local endpoints ` +
+        `(${AUTH_EMULATOR_HOST}:${AUTH_EMULATOR_PORT} auth, ` +
+        `${FIRESTORE_EMULATOR_HOST}:${FIRESTORE_EMULATOR_PORT} firestore).`;
     default:
       return `CONFIGURATION failure: unexpected preflight result (${String(f)}).`;
   }
@@ -162,7 +208,9 @@ describe.skipIf(!OPT_IN)('account auth emulator suite (manual, opt-in)', () => {
     // 1) Fail-safely confirm BOTH emulators BEFORE importing any Firebase
     //    code — a missing emulator can never fall through to production.
     //    Layer 1: raw TCP reachability (node:net, bounded, socket cleanup).
-    //    Layer 2: emulator IDENTITY via their documented REST endpoints.
+    //    Layer 2: emulator IDENTITY via the documented Emulator Hub
+    //    discovery endpoint, verifying Auth + Firestore at the expected
+    //    host/port.
     const preflight: Array<{ label: string; run: () => Promise<void> }> = [
       {
         label: 'auth TCP',
@@ -173,19 +221,8 @@ describe.skipIf(!OPT_IN)('account auth emulator suite (manual, opt-in)', () => {
         run: () => probeTcp('Firestore', FIRESTORE_EMULATOR_HOST, FIRESTORE_EMULATOR_PORT),
       },
       {
-        label: 'auth identity',
-        run: () =>
-          // Documented Auth emulator endpoint: lists projects (200 expected).
-          verifyEmulatorIdentity('Auth', `${AUTH_EMULATOR_URL}/emulator/v1/projects`),
-      },
-      {
-        label: 'firestore identity',
-        run: () =>
-          // Firestore emulator responds on its root project resource.
-          verifyEmulatorIdentity(
-            'Firestore',
-            `${FIRESTORE_EMULATOR_URL}/v1/projects/${DEMO_PROJECT_ID}`,
-          ),
+        label: 'hub discovery',
+        run: () => verifyEmulatorsViaHub(),
       },
     ];
     for (const step of preflight) {
@@ -232,8 +269,12 @@ describe.skipIf(!OPT_IN)('account auth emulator suite (manual, opt-in)', () => {
     }
     // The primary auth/db clients must be wired to the emulators. The env
     // vars above steer them, but ALSO connect explicitly so the wiring is
-    // unconditional. The SDK throws if already connected from the env var —
-    // that specific case is the desired state; anything else is a failure.
+    // unconditional. The SDK throws if already connected — the ONLY
+    // tolerated case, and it is safe precisely because the Hub discovery
+    // check above has already verified the emulators run at these exact
+    // endpoints; an "already connected" state can only have come from our
+    // own env-var wiring to those same verified endpoints. Anything else is
+    // a hard failure (never a silent production fallback).
     try {
       authMod.connectAuthEmulator(auth, AUTH_EMULATOR_URL, { disableWarnings: true });
     } catch (err) {
