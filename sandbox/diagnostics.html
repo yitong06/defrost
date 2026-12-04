@@ -115,6 +115,22 @@
           <tr><td class="k">Candidate active</td><td class="v" id="xCand">—</td></tr>
         </table>
       </div>
+      <div class="section" style="border-color:#3fb950">
+        <h2 style="color:#3fb950">Skeleton smoothing (One Euro Filter) — visual only</h2>
+        <table>
+          <tr><td class="k">Render mode</td><td class="v" id="smMode">smoothed</td></tr>
+          <tr><td class="k">minCutoff</td><td class="v"><input id="smMinCutoff" type="number" step="0.1" value="1.0" style="width:70px;background:#161b22;color:#c9d1d9;border:1px solid #30363d;border-radius:4px;padding:2px 4px"></td></tr>
+          <tr><td class="k">beta</td><td class="v"><input id="smBeta" type="number" step="0.001" value="0.007" style="width:70px;background:#161b22;color:#c9d1d9;border:1px solid #30363d;border-radius:4px;padding:2px 4px"></td></tr>
+          <tr><td class="k">Left-elbow jitter (raw / smoothed)</td><td class="v" id="smJitter">— / —</td></tr>
+          <tr><td class="k">Frames measured</td><td class="v" id="smFrames">0</td></tr>
+        </table>
+        <div class="row" style="margin-top:6px">
+          <button id="smCycle">Mode: smoothed</button>
+          <button id="smApply">Apply Params</button>
+          <button id="smReset">Reset Jitter Stats</button>
+        </div>
+        <p class="warn" style="margin-top:4px">Green = raw skeleton, cyan = smoothed. Modes: smoothed / raw / overlay(both). Smoothing affects RENDERING only — angle measurements stay raw.</p>
+      </div>
       <div class="section" style="border-color:#f0883e">
         <h2 style="color:#f0883e">Experimental: 2D vs 3D angle</h2>
         <table>
@@ -148,6 +164,7 @@
       extractLandmarkTriple,
       RepetitionRecognizer,
       StablePeakEstimator,
+      LandmarkSmoother,
       BodyAlignmentAnalyzer,
       computeShoulderAngle3d,
       observeBodyOrientation,
@@ -174,6 +191,10 @@
     let stationaryActive = false;
     let modelLoadCount = 0; // 1st = first load this page session, later = subsequent
     // Phase 2 experimental analysers (DEV ONLY — clearly labelled below).
+    let smoother = new LandmarkSmoother();
+    let skeletonMode = 'smoothed'; // 'smoothed' | 'raw' | 'overlay'
+    // Jitter measurement: left-elbow displacement variance (raw vs smoothed).
+    let jitterStats = { rawX: [], rawY: [], smoothX: [], smoothY: [] };
     let repRecognizer = null;
     let peakEstimator = null;
     let alignmentAnalyzer = null;
@@ -274,6 +295,10 @@
         video.parentElement.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
 
         // Phase 2 experimental analysers (fresh per session).
+        smoother = new LandmarkSmoother({
+          minCutoff: parseFloat(document.getElementById('smMinCutoff').value) || 1.0,
+          beta: parseFloat(document.getElementById('smBeta').value) || 0.007,
+        });
         repRecognizer = new RepetitionRecognizer();
         peakEstimator = new StablePeakEstimator();
         alignmentAnalyzer = new BodyAlignmentAnalyzer();
@@ -437,9 +462,44 @@
             },
           });
           // ----------------------------------------------------------------
-          // Draw the live skeleton overlay.
+          // Skeleton rendering with optional One Euro smoothing
+          // (VISUAL ONLY — angle measurements above use raw landmarks).
+          const smoothed = smoother.smooth(landmarks, t());
+          // Jitter measurement on the left elbow (raw vs smoothed),
+          // only while tracking is valid.
+          if (vis && landmarks && smoothed) {
+            const rawElbow = landmarks[11];
+            const smElbow = smoothed[11];
+            if (rawElbow && smElbow && jitterStats.rawX.length < 500) {
+              jitterStats.rawX.push(rawElbow.x);
+              jitterStats.rawY.push(rawElbow.y);
+              jitterStats.smoothX.push(smElbow.x);
+              jitterStats.smoothY.push(smElbow.y);
+              const variance = (xs) => {
+                if (xs.length < 20) return null;
+                const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+                return xs.reduce((a, x) => a + (x - mean) ** 2, 0) / xs.length;
+              };
+              const vRaw = variance(jitterStats.rawX) ?? 0;
+              const vSmooth = variance(jitterStats.smoothX) ?? 0;
+              const sd = (v) => (Math.sqrt(v) * 10000).toFixed(1); // in 1e-4 units
+              X('smJitter', sd(vRaw) + ' / ' + sd(vSmooth) + ' (1e-4)');
+              X('smFrames', String(jitterStats.rawX.length));
+            }
+          }
           ctx.clearRect(0, 0, canvas.width, canvas.height);
-          drawSkeleton(ctx, landmarks, { mirrored: true });
+          if (skeletonMode === 'smoothed' || skeletonMode === 'overlay') {
+            drawSkeleton(ctx, smoothed, { mirrored: true });
+          }
+          if (skeletonMode === 'raw' || skeletonMode === 'overlay') {
+            // Raw in green; in overlay mode both are drawn (green raw
+            // under cyan smoothed).
+            drawSkeleton(ctx, landmarks, {
+              mirrored: true,
+              lineColor: 'rgba(63, 185, 80, 0.85)',
+              jointColor: 'rgba(63, 185, 80, 0.9)',
+            });
+          }
           setStatus(vis ? 'Tracking valid.' : 'Tracking INVALID.', vis ? 'ok' : 'bad');
           renderMetrics();
         }
@@ -470,6 +530,29 @@
         ? 'End Stationary Measurement'
         : 'Start Stationary Measurement';
       stationaryBtn.style.borderColor = stationaryActive ? '#f0883e' : '#30363d';
+    });
+
+    // Skeleton smoothing controls.
+    document.getElementById('smCycle').addEventListener('click', () => {
+      const modes = ['smoothed', 'raw', 'overlay'];
+      skeletonMode = modes[(modes.indexOf(skeletonMode) + 1) % 3];
+      document.getElementById('smCycle').textContent = 'Mode: ' + skeletonMode;
+      X('smMode', skeletonMode);
+    });
+    document.getElementById('smApply').addEventListener('click', () => {
+      const minCutoff = parseFloat(document.getElementById('smMinCutoff').value);
+      const beta = parseFloat(document.getElementById('smBeta').value);
+      if (Number.isFinite(minCutoff) && minCutoff > 0 && Number.isFinite(beta) && beta >= 0) {
+        smoother = new LandmarkSmoother({ minCutoff, beta });
+        jitterStats = { rawX: [], rawY: [], smoothX: [], smoothY: [] };
+        X('smJitter', '— / —');
+        X('smFrames', '0');
+      }
+    });
+    document.getElementById('smReset').addEventListener('click', () => {
+      jitterStats = { rawX: [], rawY: [], smoothX: [], smoothY: [] };
+      X('smJitter', '— / —');
+      X('smFrames', '0');
     });
 
     document.getElementById('xRepReset').addEventListener('click', () => {
