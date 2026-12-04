@@ -51,6 +51,8 @@ const MAX_DURATION_S = 60; // one minute of movement is plenty for a reference
 const PRECHECK_SECONDS = 2; // quick usability check before the full run
 const SAMPLE_INTERVAL_S = 0.1; // seek-based sampling: ~10 samples/second
 const MIN_SAMPLES = 10;
+/** Backend minimum for a storable sequence (services/movementSequence). */
+const SEQUENCE_MIN_FRAMES = 20;
 
 function formatAngle(value: number): string {
   return `${Math.round(value)}°`;
@@ -160,14 +162,32 @@ function buildSequence(
   samples: SampledFrame[],
   side: ShoulderSide,
   patientId: string,
-): MovementReferenceSequence {
+): MovementReferenceSequence | null {
+  if (samples.length === 0) return null;
   const first = samples[0]!.timestamp;
-  const frames = samples.map((s) => ({
-    elapsedMs: Math.round(s.timestamp - first),
-    landmarks: s.landmarks,
-    angleDeg: s.angleDeg,
-  }));
-  const maxAngle = Math.max(...samples.map((s) => s.angleDeg));
+  // The player REQUIRES strictly increasing elapsedMs. Browser seeks are
+  // frame-snapped: two consecutive samples can land on the same video
+  // frame, producing identical timestamps after rounding. Deduplicate and
+  // re-space so every frame is at least 1 ms after the previous one.
+  const frames: Array<{
+    elapsedMs: number;
+    landmarks: Landmark[];
+    angleDeg: number;
+  }> = [];
+  let lastElapsed = -1;
+  for (const s of samples) {
+    let elapsed = Math.max(1, Math.round(s.timestamp - first));
+    if (elapsed <= lastElapsed) {
+      // Same video frame as the previous sample (seek snapped back):
+      // skip the duplicate rather than emitting a non-increasing time.
+      if (elapsed < lastElapsed) continue;
+      elapsed = lastElapsed + 1;
+    }
+    frames.push({ elapsedMs: elapsed, landmarks: s.landmarks, angleDeg: s.angleDeg });
+    lastElapsed = elapsed;
+  }
+  if (frames.length === 0) return null;
+  const maxAngle = Math.max(...frames.map((f) => f.angleDeg));
   return {
     version: 1,
     patientId,
@@ -209,7 +229,8 @@ export function ReferenceSetup({
   const [failureMessage, setFailureMessage] = useState<string | null>(null);
   const [review, setReview] = useState<{
     record: ReferencePoseRecord;
-    sequence: MovementReferenceSequence;
+    /** Null when the sampled video could not form a usable sequence. */
+    sequence: MovementReferenceSequence | null;
     videoUrl: string;
     /** Video time (seconds) of the chosen peak frame, for the marker. */
     peakTimeSec: number;
@@ -401,7 +422,12 @@ export function ReferenceSetup({
         setStep('setup');
         return;
       }
-      const sequence = buildSequence(samples, side, patientId);
+      // Too few usable frames for the backend's animated-reference floor:
+      // keep the static reference flow instead of saving a sequence the
+      // backend will refuse.
+      const built = buildSequence(samples, side, patientId);
+      const sequence =
+        built && built.frames.length >= SEQUENCE_MIN_FRAMES ? built : null;
       setReview({
         record: capture.reference,
         sequence,
@@ -425,10 +451,13 @@ export function ReferenceSetup({
         ? withApproval(review.record, { approved: review.approved })
         : review.record;
     // Approval never carries over automatically: applied to the sequence
-    // explicitly with the engine's withSequenceApproval.
-    const sequence = withSequenceApproval(review.sequence, {
-      approved: review.approved ?? false,
-    });
+    // explicitly with the engine's withSequenceApproval. A null sequence
+    // (video too short/unstable to animate) saves the static reference only.
+    const sequence = review.sequence
+      ? withSequenceApproval(review.sequence, {
+          approved: review.approved ?? false,
+        })
+      : null;
     setSaving(true);
     void dataApi
       .saveReferencePose(record)
@@ -441,7 +470,7 @@ export function ReferenceSetup({
         // in local memory only (saveMovementSequence enforces this too).
         // A sequence built from a short video may be under the backend's
         // 20-frame floor — in that case only the static record is stored.
-        review.approved
+        sequence && review.approved
           ? saveMovementSequence(sequence).catch(() => {
               // Static reference is already saved; the animated ghost
               // stays available for this session and the patient can
@@ -526,7 +555,7 @@ export function ReferenceSetup({
       return;
     }
     const canvas = previewCanvasRef.current;
-    if (!canvas) return;
+    if (!canvas || !review.sequence) return;
     const player = new GhostSequencePlayer(review.sequence, { loop: true });
     previewPlayerRef.current = player;
     let rafId: number | null = null;
@@ -714,8 +743,9 @@ export function ReferenceSetup({
                 className="mt-4 w-full rounded-xl bg-slate-900"
               />
               <p className="mt-2 text-base text-slate-500">
-                This still shows the chosen pose; the outline animates through your
-                recorded movement below it.
+                {review.sequence
+                  ? 'This still shows the chosen pose; the outline animates through your recorded movement below it.'
+                  : 'This still shows the chosen pose. The video was too short to animate — your guide will be a single held pose during sessions. A video of a few seconds or more gives the moving guide.'}
               </p>
               <p className="mt-4 text-xl font-medium text-slate-800">
                 Did your physiotherapist approve this movement?
