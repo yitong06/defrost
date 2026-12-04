@@ -4,7 +4,13 @@ import {
   extractLandmarkTriple,
   computeShoulderAngle,
 } from '../movement/shoulderAngle';
-import { captureReference, withApproval } from '../movement/referenceRecording';
+import {
+  captureReference,
+  withApproval,
+} from '../movement/referenceRecording';
+import { withSequenceApproval } from '../movement/movementSequenceRecorder';
+import { GhostSequencePlayer } from '../movement/ghostSequencePlayer';
+import type { MovementReferenceSequence } from '../movement/types';
 import type {
   Landmark,
   ReferencePoseRecord,
@@ -17,7 +23,11 @@ import { useDataApi } from '../DataApiContext';
 
 interface ReferenceSetupProps {
   reference: ReferencePoseRecord | null;
-  onReferenceSaved: (record: ReferencePoseRecord, videoUrl: string | null) => void;
+  onReferenceSaved: (
+    record: ReferencePoseRecord,
+    sequence: MovementReferenceSequence | null,
+    videoUrl: string | null,
+  ) => void;
   onStartSession: () => void;
   onBackToHome: () => void;
 }
@@ -121,6 +131,40 @@ function pickPeakFrame(frames: SampledFrame[]): SampledFrame {
   return best;
 }
 
+/**
+ * Build a MovementReferenceSequence from the sampled video frames (the
+ * same shape the engine's live recorder produces): elapsed timestamps
+ * relative to the first frame, the measured max angle, and derived
+ * baseline/target from the movement itself.
+ */
+function buildSequence(
+  samples: SampledFrame[],
+  side: ShoulderSide,
+): MovementReferenceSequence {
+  const first = samples[0]!.timestamp;
+  const frames = samples.map((s) => ({
+    elapsedMs: Math.round(s.timestamp - first),
+    landmarks: s.landmarks,
+    angleDeg: s.angleDeg,
+  }));
+  const maxAngle = Math.max(...samples.map((s) => s.angleDeg));
+  return {
+    version: 1,
+    patientId: 'local-patient',
+    exerciseId: 'shoulder-movement',
+    shoulderSide: side,
+    recordedAt: Date.now(),
+    videoWidth: samples[0]!.videoWidth,
+    videoHeight: samples[0]!.videoHeight,
+    durationMs: frames[frames.length - 1]!.elapsedMs,
+    frames,
+    maxAngleDeg: maxAngle,
+    baselineAngle: maxAngle,
+    prescribedTargetDeg: maxAngle,
+    reportedApproval: { approved: false },
+  };
+}
+
 export function ReferenceSetup({
   reference,
   onReferenceSaved,
@@ -132,6 +176,10 @@ export function ReferenceSetup({
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const replayVideoRef = useRef<HTMLVideoElement | null>(null);
   const poseRef = useRef<PoseDetectionEngine | null>(null);
+  // Preview player for the animated ghost on the review screen (looping;
+  // separate instance from any session player, per the integration doc).
+  const previewPlayerRef = useRef<GhostSequencePlayer | null>(null);
+  const previewRafRef = useRef<number | null>(null);
 
   const [step, setStep] = useState<Step>('setup');
   const [side, setSide] = useState<ShoulderSide>(reference?.shoulderSide ?? 'right');
@@ -141,6 +189,7 @@ export function ReferenceSetup({
   const [failureMessage, setFailureMessage] = useState<string | null>(null);
   const [review, setReview] = useState<{
     record: ReferencePoseRecord;
+    sequence: MovementReferenceSequence;
     videoUrl: string;
     /** Video time (seconds) of the chosen peak frame, for the marker. */
     peakTimeSec: number;
@@ -158,12 +207,15 @@ export function ReferenceSetup({
     setStep('setup');
   }
 
-  // Pose engine lifecycle: created on first upload analysis, closed on
-  // unmount. Reused across attempts.
+  // Pose engine + preview player lifecycle: created on first analysis,
+  // closed/reset on unmount. Reused across attempts.
   useEffect(() => {
     return () => {
       poseRef.current?.close();
       poseRef.current = null;
+      if (previewRafRef.current !== null) cancelAnimationFrame(previewRafRef.current);
+      previewRafRef.current = null;
+      previewPlayerRef.current = null;
       if (uploadedUrl) URL.revokeObjectURL(uploadedUrl);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -290,8 +342,10 @@ export function ReferenceSetup({
         setStep('setup');
         return;
       }
+      const sequence = buildSequence(samples, side);
       setReview({
         record: capture.reference,
+        sequence,
         videoUrl: uploadedUrl,
         peakTimeSec: peak.timestamp / 1000,
         approved: null,
@@ -311,12 +365,17 @@ export function ReferenceSetup({
       review.approved !== null
         ? withApproval(review.record, { approved: review.approved })
         : review.record;
+    // Approval never carries over automatically: applied to the sequence
+    // explicitly with the engine's withSequenceApproval.
+    const sequence = withSequenceApproval(review.sequence, {
+      approved: review.approved ?? false,
+    });
     setSaving(true);
     void dataApi
       .saveReferencePose(record)
       .then(() => {
-        onReferenceSaved(record, review.videoUrl);
-        setReview({ ...review, record });
+        onReferenceSaved(record, sequence, review.videoUrl);
+        setReview({ ...review, record, sequence });
         setStep('saved');
       })
       .finally(() => setSaving(false));
@@ -377,6 +436,46 @@ export function ReferenceSetup({
     return () => video.removeEventListener('loadeddata', onLoaded);
   }, [step, review]);
 
+  // Animated ghost preview: a dedicated looping GhostSequencePlayer over
+  // the recorded sequence, drawn on the preview canvas (visual only).
+  useEffect(() => {
+    if (step !== 'review' || !review) {
+      previewPlayerRef.current = null;
+      return;
+    }
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    const player = new GhostSequencePlayer(review.sequence, { loop: true });
+    previewPlayerRef.current = player;
+    let rafId: number | null = null;
+
+    const draw = () => {
+      player.update(performance.now());
+      const ctx = canvas.getContext('2d');
+      const frame = player.state.currentFrame;
+      if (ctx && frame) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        // Preview-only: draw the sequence pose itself as the outline (no
+        // live patient here, so the alignment anchors are the pose's own).
+        drawSkeleton(ctx, frame.landmarks, {
+          mirrored: true,
+          lineColor: 'rgba(52, 211, 153, 0.95)',
+          jointColor: 'rgba(253, 230, 138, 1)',
+          lineWidth: 5,
+          jointRadius: 7,
+        });
+      }
+      rafId = requestAnimationFrame(draw);
+    };
+    player.play();
+    rafId = requestAnimationFrame(draw);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      previewRafRef.current = null;
+      previewPlayerRef.current = null;
+    };
+  }, [step, review]);
+
   return (
     <div>
       {/* Hidden video element that drives analysis. */}
@@ -384,8 +483,8 @@ export function ReferenceSetup({
 
       <h1 className="text-4xl font-bold text-slate-800">Set up your reference movement</h1>
       <p className="mt-3 text-xl text-slate-600">
-        Record the movement your physiotherapist has approved. This will appear as a
-        faint outline on your camera during sessions.
+        Upload the movement your physiotherapist has approved. It becomes your guide
+        during sessions.
       </p>
 
       {reference && step === 'setup' && (
@@ -533,8 +632,8 @@ export function ReferenceSetup({
                 className="mt-4 w-full rounded-xl bg-slate-900"
               />
               <p className="mt-2 text-base text-slate-500">
-                This still is taken from your video at the marked position, with the
-                measured outline drawn on top.
+                This still shows the chosen pose; the outline animates through your
+                recorded movement below it.
               </p>
               <p className="mt-4 text-xl font-medium text-slate-800">
                 Did your physiotherapist approve this movement?

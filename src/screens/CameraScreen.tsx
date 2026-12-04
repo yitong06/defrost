@@ -5,11 +5,14 @@ import { MovementEngine } from '../movement/sessionObservation';
 import { MovementLoop, teardownCameraSession } from '../movement/movementLoop';
 import { drawSkeleton } from '../movement/skeletonRenderer';
 import { computeGhostPoints, drawGhostSkeleton } from '../movement/ghostOverlay';
+import { GhostSequencePlayer } from '../movement/ghostSequencePlayer';
+import { computeAnimatedGhostPoints } from '../movement/animatedGhost';
 import { buildMovementComparison } from '../movement/movementComparison';
 import { LandmarkSmoother } from '../movement/oneEuroFilter';
 import type {
   Landmark,
   MovementObservation,
+  MovementReferenceSequence,
   ReferencePoseRecord,
 } from '../movement/types';
 import { Button } from '../components/Button';
@@ -17,6 +20,7 @@ import { Card } from '../components/Card';
 
 interface CameraScreenProps {
   reference: ReferencePoseRecord | null;
+  sequence: MovementReferenceSequence | null;
   referenceVideoUrl: string | null;
   onBackToHome: () => void;
   onSetUpReference: () => void;
@@ -45,6 +49,7 @@ function formatAngle(value: number | null): string {
 
 export function CameraScreen({
   reference,
+  sequence,
   referenceVideoUrl,
   onBackToHome,
   onSetUpReference,
@@ -182,8 +187,15 @@ export function CameraScreen({
   // Draw loop: clear, draw live skeleton, draw ghost when a reference is
   // provided. Mirroring is applied exactly ONCE inside the renderers via
   // mirrored: true; the video element is CSS-mirrored to match.
+  // Animated ghost (Follow Yourself 2.0): when a recorded sequence is
+  // available it plays through the GhostSequencePlayer and aligns via the
+  // SAME static-ghost transform; the static record is the fallback.
   useEffect(() => {
     let rafId: number | null = null;
+    // Play-once per mount (doc: loop is preview-only); a fresh player per
+    // session, separate from any preview player on the reference screen.
+    const seqPlayer = sequence ? new GhostSequencePlayer(sequence) : null;
+    if (seqPlayer?.isLoaded) seqPlayer.play();
 
     function draw() {
       const canvas = canvasRef.current;
@@ -192,22 +204,56 @@ export function CameraScreen({
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         drawSkeleton(ctx, landmarksRef.current, { mirrored: true });
         const video = videoRef.current;
-        if (
-          reference &&
-          video &&
-          video.videoWidth > 0 &&
-          video.videoHeight > 0
-        ) {
-          const ghostPoints = computeGhostPoints(
-            reference,
-            landmarksRef.current,
-            video.videoWidth,
-            video.videoHeight,
-            canvas.width,
-            canvas.height,
-            true,
-          );
-          drawGhostSkeleton(ctx, ghostPoints, reference.landmarks);
+        if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+          if (seqPlayer?.isLoaded) {
+            seqPlayer.update(performance.now());
+            const { points, frameAngleDeg } = computeAnimatedGhostPoints(
+              sequence,
+              seqPlayer.state.currentFrame,
+              // Per the integration doc: the animated ghost aligns against
+              // the SMOOTHED live landmarks (same output as the skeleton);
+              // measurements stay raw.
+              landmarksRef.current,
+              video.videoWidth,
+              video.videoHeight,
+              canvas.width,
+              canvas.height,
+              true,
+            );
+            // Null result (tracking loss / unreliable anchors) hides the
+            // ghost — never draw a stale frame.
+            if (points) {
+              void frameAngleDeg;
+              drawGhostSkeleton(ctx, points, seqPlayer.state.currentFrame?.landmarks ?? null, {
+                // High-contrast ghost for older adults: amber-green, thicker,
+                // clearly visible against any background while staying visually
+                // distinct from the cyan live skeleton.
+                lineColor: 'rgba(52, 211, 153, 0.95)',
+                jointColor: 'rgba(253, 230, 138, 1)',
+                lineWidth: 5,
+                jointRadius: 7,
+              });
+            }
+          } else if (reference) {
+            const ghostPoints = computeGhostPoints(
+              reference,
+              landmarksRef.current,
+              video.videoWidth,
+              video.videoHeight,
+              canvas.width,
+              canvas.height,
+              true,
+            );
+            drawGhostSkeleton(ctx, ghostPoints, reference.landmarks, {
+              // High-contrast ghost for older adults: amber-green, thicker,
+              // clearly visible against any background while staying visually
+              // distinct from the cyan live skeleton.
+              lineColor: 'rgba(52, 211, 153, 0.95)',
+              jointColor: 'rgba(253, 230, 138, 1)',
+              lineWidth: 5,
+              jointRadius: 7,
+            });
+          }
         }
       }
       rafId = requestAnimationFrame(draw);
@@ -216,8 +262,9 @@ export function CameraScreen({
     rafId = requestAnimationFrame(draw);
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
+      seqPlayer?.stop();
     };
-  }, [reference]);
+  }, [reference, sequence]);
 
   function handleStopSession() {
     movementRef.current?.stop();

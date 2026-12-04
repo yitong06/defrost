@@ -9,7 +9,7 @@ import { CameraScreen } from './screens/CameraScreen';
 import { ReferenceSetup } from './screens/ReferenceSetup';
 import { PainDiary } from './screens/PainDiary';
 import { ComingSoon } from './screens/ComingSoon';
-import type { ReferencePoseRecord } from './movement/types';
+import type { MovementReferenceSequence, ReferencePoseRecord } from './movement/types';
 
 function AppShell() {
   const dataApi = useDataApi();
@@ -19,6 +19,9 @@ function AppShell() {
   // In-memory blob URL of the uploaded reference video: it cannot survive a
   // page refresh; the saved landmark reference does (localStorage mock).
   const [referenceVideoUrl, setReferenceVideoUrl] = useState<string | null>(null);
+  // Animated reference (Follow Yourself 2.0): recorded landmark sequence;
+  // in-memory (blob-like lifetime) until Yonghee's storage lands.
+  const [sequence, setSequence] = useState<MovementReferenceSequence | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,8 +42,13 @@ function AppShell() {
     setRoute(next);
   }
 
-  function handleReferenceSaved(record: ReferencePoseRecord, videoUrl: string | null) {
+  function handleReferenceSaved(
+    record: ReferencePoseRecord,
+    seq: MovementReferenceSequence | null,
+    videoUrl: string | null,
+  ) {
     setReference(record);
+    setSequence(seq);
     setReferenceVideoUrl(videoUrl);
   }
 
@@ -58,6 +66,7 @@ function AppShell() {
       {route === 'camera' && (
         <CameraScreen
           reference={reference}
+          sequence={sequence}
           referenceVideoUrl={referenceVideoUrl}
           onBackToHome={() => setRoute('home')}
           onSetUpReference={() => setRoute('set-reference')}
