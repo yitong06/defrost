@@ -7,14 +7,13 @@ export type RouteName =
   | 'coming-soon'
   | 'pause'
   | 'camera'
-  | 'set-reference'
-  | 'reference';
+  | 'set-reference';
 
 export const NAV_ITEMS: { route: RouteName; label: string }[] = [
   { route: 'home', label: 'Home' },
   { route: 'start-session', label: 'Start session' },
   { route: 'pain-diary', label: 'Pain diary' },
-  { route: 'reference', label: 'My reference' },
+  { route: 'set-reference', label: 'My reference' },
   { route: 'my-progress', label: 'My progress' },
   { route: 'share-with-physio', label: 'Share with physio' },
 ];
