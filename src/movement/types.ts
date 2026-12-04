@@ -103,6 +103,64 @@ export interface ReferencePoseRecord {
   recordedAt: number;
 }
 
+// Animated movement reference sequence (Follow Yourself 2.0) ----------------
+
+/**
+ * One recorded frame of a movement reference sequence: elapsed ms from
+ * the recording start plus the landmark snapshot (deep-copied at
+ * capture, immutable afterwards). Frames store the same normalised
+ * landmark convention as ReferencePoseRecord — raw MediaPipe
+ * coordinates, normalised to the ORIGINAL capture dimensions.
+ */
+export interface MovementSequenceFrame {
+  /** Elapsed ms from the sequence's first recorded frame. */
+  elapsedMs: number;
+  /** Immutable snapshot of the 33 landmarks. */
+  landmarks: Landmark[];
+  /**
+   * Estimated shoulder angle (deg) computed from these landmarks at
+   * capture time — a recorded observation, never modified afterwards.
+   */
+  angleDeg: number;
+}
+
+/**
+ * A recorded, personalised MOVEMENT sequence (the animated "Follow
+ * Yourself" reference). Versioned and INDEPENDENT of the existing
+ * static ReferencePoseRecord: the static record remains the fallback
+ * and requires no migration.
+ *
+ * Landmark sequences are potentially sensitive movement data: stores
+ * only landmark numbers (never footage/photos/audio); persistence
+ * access controls are Yonghee's responsibility (proposed contract in
+ * docs/animated-ghost.md).
+ */
+export interface MovementReferenceSequence {
+  /** Contract version — starts at 1; older versions stay readable. */
+  version: 1;
+  patientId: string;
+  /** Identifies the exercise the sequence demonstrates. */
+  exerciseId: string;
+  shoulderSide: ShoulderSide;
+  /** Epoch ms when the sequence was captured. */
+  recordedAt: number;
+  /** Original camera dimensions (aspect-correct rendering). */
+  videoWidth: number;
+  videoHeight: number;
+  /** Total sequence duration (ms): last frame elapsed − first. */
+  durationMs: number;
+  /** Timestamped landmark frames in elapsed order. */
+  frames: MovementSequenceFrame[];
+  /** Max absolute angle observed across frames (a recorded fact). */
+  maxAngleDeg: number;
+  /** Initial recorded movement ability (deg). */
+  baselineAngle: number;
+  /** Human-entered target per professional instruction (deg). */
+  prescribedTargetDeg: number;
+  /** Patient-reported professional approval — never inherited. */
+  reportedApproval: ReportedApproval;
+}
+
 // Session observation (contract with Member 3) ------------------------------
 
 export type SessionStatus = 'idle' | 'running' | 'paused' | 'stopped';
