@@ -226,8 +226,12 @@ describe('concurrency & the operation guard', () => {
     signInWithEmailAndPasswordMock.mockRejectedValueOnce(firebaseErr);
     await expect(signInToAccount('a@example.com', 'pw12345')).rejects
       .toMatchObject({ code: 'network-request-failed' });
-    // Guard released: a new attempt goes through (and succeeds).
-    signInWithEmailAndPasswordMock.mockResolvedValueOnce({ user: permanentUser() });
+    // Guard released: a new attempt goes through (and succeeds). The mock's
+    // user email MUST match the requested email — the production service
+    // verifies the resolved identity is the requested account.
+    signInWithEmailAndPasswordMock.mockResolvedValueOnce(
+      { user: permanentUser('perm-uid-1', 'a@example.com') },
+    );
     await expect(signInToAccount('a@example.com', 'pw12345')).resolves.toBeTruthy();
   });
 
@@ -254,7 +258,14 @@ describe('guest account upgrading', () => {
     const user = (await upgradeGuestAccount('patient@example.com', 'pw12345')) as unknown as MockUser;
     expect(user.uid).toBe('guest-keep'); // UID UNCHANGED
     expect(user.isAnonymous).toBe(false);
-    expect(linkWithCredentialMock).toHaveBeenCalledWith(guest, { __credential: true });
+    // The credential is built from the exact email/password the patient
+    // entered (EmailAuthProvider.credential), and linked to the GUEST user.
+    expect(credentialMock).toHaveBeenCalledWith('patient@example.com', 'pw12345');
+    expect(linkWithCredentialMock).toHaveBeenCalledWith(guest, {
+      __credential: true,
+      email: 'patient@example.com',
+      password: 'pw12345',
+    });
   });
 
   it('maps auth/credential-already-in-use to a typed error without data changes', async () => {
