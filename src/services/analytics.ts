@@ -1,0 +1,195 @@
+// Member 3 (Yonghee) — Recovery analytics.
+// Pure functions over the Firestore history records: no Firebase calls, no
+// React, so they are unit-testable and usable by Abigail's dashboard and the
+// shareable summary alike.
+//
+// Safety: displays observed movement trends only — never recovery percentages
+// or treatment-effectiveness claims. Baseline, prescribed target and measured
+// angles stay separate values throughout.
+import type { Timestamp } from 'firebase/firestore';
+import type { SessionSummaryRecord } from './records';
+import type { PainDiaryEntry } from './records';
+
+export type WithServerTime<T> = T & { serverTimestamp: Timestamp | null };
+
+/** One daily data point for a trend chart. */
+export interface DailyAnglePoint {
+  day: string; // YYYY-MM-DD (device-local date of the session)
+  maxMeasuredAngleDeg: number; // best reach that day; null-angle sessions excluded
+  prescribedTargetDeg: number; // target snapshot from that day's best session
+}
+
+export interface DailyPainPoint {
+  day: string; // YYYY-MM-DD
+  painBefore: number; // last reported pre-exercise pain that day
+}
+
+export interface ConsistencyStats {
+  totalSessions: number;
+  activeDays: number; // distinct days with at least one completed session
+  currentStreakDays: number; // consecutive days ending today or yesterday
+  firstSessionDay: string | null;
+  lastSessionDay: string | null;
+}
+
+export interface AngleTrendStats {
+  firstDay: DailyAnglePoint | null;
+  latestDay: DailyAnglePoint | null;
+  /** Latest day's angle minus first day's angle (observed change, degrees). */
+  observedChangeDeg: number | null;
+}
+
+function dayOf(ms: number): string {
+  const d = new Date(ms);
+  const mm = `${d.getMonth() + 1}`.padStart(2, '0');
+  const dd = `${d.getDate()}`.padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+function serverMs(
+  entry:
+    | { serverTimestamp: Timestamp | null; startedAt?: number; timestamp?: never }
+    | { serverTimestamp: Timestamp | null; startedAt?: never; timestamp?: number },
+): number {
+  // Fallbacks use only real write-time fields: sessions carry startedAt
+  // (SessionSummaryRecord), diary entries carry nothing but the server
+  // timestamp. Deliberately NO Date.now() fallback: a record with no valid
+  // timestamp must be treated as invalid, not silently dated to today.
+  return (
+    entry.serverTimestamp?.toMillis() ??
+    entry.timestamp ??
+    entry.startedAt ??
+    Number.NaN
+  );
+}
+
+/**
+ * Grouping key for a record's timestamp. Returns null for invalid timestamps
+ * (NaN epoch ms, or no serverTimestamp and no real client-side fallback), so
+ * callers can skip them instead of silently pooling corrupt records under a
+ * "NaN-NaN-NaN" day.
+ */
+function dayKeyOf(
+  entry:
+    | { serverTimestamp: Timestamp | null; startedAt?: number; timestamp?: never }
+    | { serverTimestamp: Timestamp | null; startedAt?: never; timestamp?: number },
+): string | null {
+  const ms = serverMs(entry);
+  if (!Number.isFinite(ms)) return null;
+  const day = dayOf(ms);
+  return day.includes('NaN') ? null : day;
+}
+
+// ---------------------------------------------------------------------------
+// Angle trend — one point per active day (the day's best valid reach).
+// ---------------------------------------------------------------------------
+
+export function buildDailyAngleTrend(
+  sessions: WithServerTime<SessionSummaryRecord>[],
+): DailyAnglePoint[] {
+  const bestByDay = new Map<string, DailyAnglePoint>();
+  for (const s of sessions) {
+    if (s.maxMeasuredAngleDeg === null) continue; // never invent values
+    const day = dayKeyOf(s);
+    if (day === null) continue; // invalid timestamp — never corrupt the trend
+    const existing = bestByDay.get(day);
+    if (!existing || s.maxMeasuredAngleDeg > existing.maxMeasuredAngleDeg) {
+      bestByDay.set(day, {
+        day,
+        maxMeasuredAngleDeg: s.maxMeasuredAngleDeg,
+        prescribedTargetDeg: s.prescribedTargetDeg,
+      });
+    }
+  }
+  return [...bestByDay.values()].sort((a, b) => a.day.localeCompare(b.day));
+}
+
+export function summariseAngleTrend(
+  trend: DailyAnglePoint[],
+): AngleTrendStats {
+  if (trend.length === 0) {
+    return { firstDay: null, latestDay: null, observedChangeDeg: null };
+  }
+  const first = trend[0];
+  const last = trend[trend.length - 1];
+  if (!first || !last) {
+    return { firstDay: null, latestDay: null, observedChangeDeg: null };
+  }
+  const firstDay: DailyAnglePoint = first;
+  const latestDay: DailyAnglePoint = last;
+  return {
+    firstDay,
+    latestDay,
+    observedChangeDeg:
+      latestDay.day === firstDay.day
+        ? null // one day of data — no trend yet
+        : latestDay.maxMeasuredAngleDeg - firstDay.maxMeasuredAngleDeg,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Consistency — sessions per day, current streak.
+// ---------------------------------------------------------------------------
+
+export function summariseConsistency(
+  sessions: WithServerTime<SessionSummaryRecord>[],
+  today: Date = new Date(),
+): ConsistencyStats {
+  const days = new Set<string>();
+  for (const s of sessions) {
+    const day = dayKeyOf(s);
+    if (day === null) continue;
+    days.add(day);
+  }
+  const sortedDays = [...days].sort();
+
+  // Streak counts backwards from today (or yesterday, so a morning-before-
+  // exercise check doesn't show a broken streak). `today` is injectable so
+  // tests are deterministic regardless of the real clock.
+  let currentStreakDays = 0;
+  for (let i = 0; ; i++) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - i);
+    if (days.has(dayOf(d.getTime()))) {
+      currentStreakDays++;
+    } else if (i === 0) {
+      // Today missing is fine — the streak can still anchor on yesterday.
+      continue;
+    } else {
+      break; // neither today (nor yesterday as of i=1) has a session
+    }
+    if (i > 3650) break; // safety bound
+  }
+
+  return {
+    totalSessions: sessions.length,
+    activeDays: days.size,
+    currentStreakDays,
+    firstSessionDay: sortedDays[0] ?? null,
+    lastSessionDay: sortedDays[sortedDays.length - 1] ?? null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Pain trend — last reported pre-exercise pain per day.
+// ---------------------------------------------------------------------------
+
+export function buildDailyPainTrend(
+  entries: WithServerTime<PainDiaryEntry>[],
+): DailyPainPoint[] {
+  // Keep the latest reported painBefore per day, regardless of input order.
+  const lastByDay = new Map<string, { day: string; painBefore: number; ms: number }>();
+  for (const e of entries) {
+    if (e.painBefore === null) continue;
+    const ms = serverMs(e);
+    const day = dayKeyOf(e);
+    if (day === null) continue; // invalid timestamp — never corrupt the trend
+    const existing = lastByDay.get(day);
+    if (!existing || ms > existing.ms) {
+      lastByDay.set(day, { day, painBefore: e.painBefore, ms });
+    }
+  }
+  return [...lastByDay.values()]
+    .map(({ day, painBefore }) => ({ day, painBefore }))
+    .sort((a, b) => a.day.localeCompare(b.day));
+}

@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { PageLayout } from './components/PageLayout';
 import type { RouteName } from './components/Sidebar';
 import { DataApiProvider, useDataApi } from './DataApiContext';
+import { getActiveMovementSequence } from './services/movementSequence';
 import { Home } from './screens/Home';
 import { PainCheckIn } from './screens/PainCheckIn';
 import { Pause } from './screens/Pause';
 import { CameraScreen } from './screens/CameraScreen';
 import { ReferenceSetup } from './screens/ReferenceSetup';
 import { PainDiary } from './screens/PainDiary';
+import { ShareWithPhysio } from './screens/ShareWithPhysio';
 import { ComingSoon } from './screens/ComingSoon';
 import type { MovementReferenceSequence, ReferencePoseRecord } from './movement/types';
 
@@ -17,10 +19,10 @@ function AppShell() {
   const [comingSoonTitle, setComingSoonTitle] = useState('');
   const [reference, setReference] = useState<ReferencePoseRecord | null>(null);
   // In-memory blob URL of the uploaded reference video: it cannot survive a
-  // page refresh; the saved landmark reference does (localStorage mock).
+  // page refresh; the saved landmark reference does (Firebase/localStorage).
   const [referenceVideoUrl, setReferenceVideoUrl] = useState<string | null>(null);
-  // Animated reference (Follow Yourself 2.0): recorded landmark sequence;
-  // in-memory (blob-like lifetime) until Yonghee's storage lands.
+  // Animated reference (Follow Yourself 2.0): recorded landmark sequence,
+  // loaded from storage on startup; static record is the fallback.
   const [sequence, setSequence] = useState<MovementReferenceSequence | null>(null);
 
   useEffect(() => {
@@ -28,14 +30,24 @@ function AppShell() {
     void dataApi.getActiveReference().then((saved) => {
       if (!cancelled && saved) setReference(saved);
     });
+    // Animated reference: null = none stored (silent static fallback);
+    // a Firebase failure leaves the previous state untouched.
+    void getActiveMovementSequence()
+      .then((seq) => {
+        if (!cancelled && seq) setSequence(seq);
+      })
+      .catch(() => {
+        // Offline/permission problem: keep the in-memory sequence if any;
+        // the static ghost fallback still applies inside CameraScreen.
+      });
     return () => {
       cancelled = true;
     };
   }, [dataApi]);
 
   function navigate(next: RouteName) {
-    if (next === 'my-progress' || next === 'share-with-physio') {
-      setComingSoonTitle(next === 'my-progress' ? 'My progress' : 'Share with physio');
+    if (next === 'my-progress') {
+      setComingSoonTitle('My progress');
       setRoute('coming-soon');
       return;
     }
@@ -81,6 +93,7 @@ function AppShell() {
         />
       )}
       {route === 'pain-diary' && <PainDiary />}
+      {route === 'share-with-physio' && <ShareWithPhysio onBack={() => setRoute('home')} />}
       {route === 'coming-soon' && (
         <ComingSoon title={comingSoonTitle} onBack={() => setRoute('home')} />
       )}

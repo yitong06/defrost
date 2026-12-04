@@ -20,6 +20,7 @@ import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { drawSkeleton } from '../movement/skeletonRenderer';
 import { useDataApi } from '../DataApiContext';
+import { saveMovementSequence } from '../services/movementSequence';
 
 interface ReferenceSetupProps {
   reference: ReferencePoseRecord | null;
@@ -373,6 +374,20 @@ export function ReferenceSetup({
     setSaving(true);
     void dataApi
       .saveReferencePose(record)
+      .then(() =>
+        // Animated reference persistence (Follow Yourself 2.0): the
+        // approved sequence goes to the backend; unapproved sequences stay
+        // in local memory only (saveMovementSequence enforces this too).
+        // A sequence built from a short video may be under the backend's
+        // 20-frame floor — in that case only the static record is stored.
+        review.approved
+          ? saveMovementSequence(sequence).catch(() => {
+              // Static reference is already saved; the animated ghost
+              // stays available for this session and the patient can
+              // re-upload after checking the video quality.
+            })
+          : Promise.resolve(),
+      )
       .then(() => {
         onReferenceSaved(record, sequence, review.videoUrl);
         setReview({ ...review, record, sequence });
