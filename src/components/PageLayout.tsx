@@ -1,22 +1,31 @@
 import type { ReactNode } from 'react';
 import { NAV_ITEMS, type RouteName } from './Sidebar';
-import { AccountStatusView } from './AccountPanel';
+import { AccountMenu } from './AccountMenu';
 import type { AccountStatus } from '../services/auth';
 
 interface PageLayoutProps {
   route: RouteName;
   onNavigate: (route: RouteName) => void;
-  /** Live auth status for the header chip (guest / email / signed out). */
+  /** Live auth status for the header account area. */
   account: AccountStatus | null;
+  /** Block account switching (camera / reference recording screens). */
+  accountDisabled?: boolean;
   children: ReactNode;
 }
 
 /**
- * MedBridge-style layout: sticky top header with the logo and horizontal
- * nav pills, full-width content below. Same routes, colours and features
+ * MedBridge-style layout: sticky top header with the logo, horizontal
+ * nav pills and the account area (guest chip + Sign in, or profile
+ * dropdown), full-width content below. Same routes, colours and features
  * as the previous sidebar layout — only the chrome changes.
  */
-export function PageLayout({ route, onNavigate, account, children }: PageLayoutProps) {
+export function PageLayout({
+  route,
+  onNavigate,
+  account,
+  accountDisabled = false,
+  children,
+}: PageLayoutProps) {
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
@@ -54,9 +63,7 @@ export function PageLayout({ route, onNavigate, account, children }: PageLayoutP
               );
             })}
           </nav>
-          <div className="hidden shrink-0 lg:block">
-            <AccountStatusView status={account} />
-          </div>
+          <AccountMenu status={account} disabled={accountDisabled} />
         </div>
       </header>
       <main className="flex-1 px-6 py-10">

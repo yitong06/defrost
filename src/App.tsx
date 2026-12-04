@@ -13,7 +13,6 @@ import { PainDiary } from './screens/PainDiary';
 import { ShareWithPhysio } from './screens/ShareWithPhysio';
 import { PostSessionCheckIn } from './screens/PostSessionCheckIn';
 import { MyProgress } from './screens/MyProgress';
-import { AccountPanel } from './components/AccountPanel';
 import type { MovementReferenceSequence, ReferencePoseRecord } from './movement/types';
 import type { SessionSummaryEntry } from './types/ui';
 
@@ -106,24 +105,17 @@ function AppShell() {
     setRoute('pause');
   }
 
-  // Signed out (explicit logout): the logged-out screen with exactly two
-  // actions — Sign in and Continue as guest (integration doc).
-  if (account === null) {
-    return (
-      <PageLayout route={route} onNavigate={navigate} account={account}>
-        <h1 className="text-4xl font-bold text-slate-800">Welcome back</h1>
-        <p className="mt-3 text-xl text-slate-600">
-          Sign in to your account, or continue as a guest.
-        </p>
-        <div className="mt-8 max-w-xl">
-          <AccountPanel status={account} />
-        </div>
-      </PageLayout>
-    );
-  }
+  // Signed out (explicit logout): the app stays usable; the header's
+  // account area offers Sign in and Continue as guest (integration doc).
+  const accountDisabled = route === 'camera' || route === 'set-reference';
 
   return (
-    <PageLayout route={route} onNavigate={navigate} account={account}>
+    <PageLayout
+      route={route}
+      onNavigate={navigate}
+      account={account}
+      accountDisabled={accountDisabled}
+    >
       {route === 'home' && <Home onNavigate={navigate} />}
       {route === 'start-session' && (
         <PainCheckIn
@@ -172,13 +164,6 @@ function AppShell() {
       {route === 'pain-diary' && <PainDiary />}
       {route === 'my-progress' && <MyProgress />}
       {route === 'share-with-physio' && <ShareWithPhysio onBack={() => setRoute('home')} />}
-      <div className="mt-12 max-w-xl">
-        <AccountPanel
-          status={account}
-          disabled={route === 'camera' || route === 'set-reference'}
-          disabledReason="Account switching is unavailable while a session or recording is in progress."
-        />
-      </div>
     </PageLayout>
   );
 }
