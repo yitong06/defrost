@@ -10,9 +10,13 @@ const {
   onAuthStateChangedMock,
 } = vi.hoisted(() => {
   const listeners: Array<(user: unknown) => void> = [];
-  const authStateReadyMock = vi.fn(async () => undefined);
+  // Explicit implementation signatures keep the mocks' inferred types
+  // compatible with every usage below (restoration promises, factories).
+  const authStateReadyMock = vi.fn(
+    (): Promise<void> => Promise.resolve(undefined),
+  );
   const onAuthStateChangedMock = vi.fn(
-    (_auth: unknown, cb: (user: unknown) => void) => {
+    (_auth: unknown, cb: (user: unknown) => void): (() => void) => {
       listeners.push(cb);
       return () => {
         const idx = listeners.indexOf(cb);
@@ -34,7 +38,8 @@ vi.mock('../firebase', () => ({
       currentUserHolder.current = user;
     },
     authStateReady: () => authStateReadyMock(),
-    onAuthStateChanged: (...args: unknown[]) => onAuthStateChangedMock(...args),
+    onAuthStateChanged: (callback: (user: unknown) => void) =>
+      onAuthStateChangedMock(undefined, callback),
   },
   db: {},
   default: {},
@@ -46,7 +51,13 @@ const createUserWithEmailAndPasswordMock = vi.fn();
 const signOutMock = vi.fn();
 const sendPasswordResetEmailMock = vi.fn();
 const linkWithCredentialMock = vi.fn();
-const credentialMock = vi.fn(() => ({ __credential: true }));
+// Explicit email/password parameters: the bare vi.fn() would infer a
+// zero-argument signature and reject the (email, password) call.
+const credentialMock = vi.fn((email: string, password: string) => ({
+  __credential: true,
+  email,
+  password,
+}));
 
 vi.mock('firebase/auth', () => ({
   signInAnonymously: (...a: unknown[]) => signInAnonymouslyMock(...a),
