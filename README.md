@@ -1,6 +1,6 @@
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="public/defrost-logo-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="public/defrost-logo-dark-v2.png">
     <source media="(prefers-color-scheme: light)" srcset="public/defrost-logo.png">
     <img src="public/defrost-logo.png" alt="DeFrost — Unfreeze your potential" width="520" />
   </picture>
