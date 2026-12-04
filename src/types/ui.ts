@@ -13,4 +13,6 @@ export interface DataApi {
   saveReferencePose(reference: ReferencePoseRecord): Promise<void>;
   /** The patient's current active reference pose, or null when none saved. */
   getActiveReference(): Promise<ReferencePoseRecord | null>;
+  /** Remove the active reference pose (owner privacy). */
+  deleteReferencePose(): Promise<void>;
 }

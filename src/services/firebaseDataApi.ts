@@ -9,6 +9,8 @@
 // during the frontend-backend integration merge — they call Yonghee's own
 // records service, so no screen changes were needed.
 import type { DataApi, PainEntry } from '../types/ui';
+import { deleteDoc, doc } from 'firebase/firestore';
+import { db } from './firebase';
 import { ensureSignedIn } from './auth';
 import {
   savePainDiaryEntry,
@@ -60,6 +62,13 @@ export function createFirebaseDataApi(): DataApi {
       } catch {
         return null;
       }
+    },
+
+    async deleteReferencePose() {
+      // Mirrors deleteMovementSequence: owner-only deletion (rules allow
+      // delete on users/{uid}/reference/current).
+      const uid = (await ensureSignedIn()).uid;
+      await deleteDoc(doc(db, 'users', uid, 'reference', 'current'));
     },
   };
 }

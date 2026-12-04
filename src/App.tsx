@@ -64,6 +64,12 @@ function AppShell() {
     setReferenceVideoUrl(videoUrl);
   }
 
+  function handleReferenceDeleted() {
+    setReference(null);
+    setSequence(null);
+    setReferenceVideoUrl(null);
+  }
+
   return (
     <PageLayout route={route} onNavigate={navigate}>
       {route === 'home' && <Home onNavigate={navigate} />}
@@ -87,7 +93,9 @@ function AppShell() {
       {route === 'set-reference' && (
         <ReferenceSetup
           reference={reference}
+          sequence={sequence}
           onReferenceSaved={handleReferenceSaved}
+          onReferenceDeleted={handleReferenceDeleted}
           onStartSession={() => setRoute('start-session')}
           onBackToHome={() => setRoute('home')}
         />

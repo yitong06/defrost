@@ -20,16 +20,19 @@ import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { drawSkeleton } from '../movement/skeletonRenderer';
 import { useDataApi } from '../DataApiContext';
-import { saveMovementSequence } from '../services/movementSequence';
+import { saveMovementSequence, deleteMovementSequence } from '../services/movementSequence';
 import { ensureSignedIn } from '../services/auth';
 
 interface ReferenceSetupProps {
   reference: ReferencePoseRecord | null;
+  /** The active animated sequence, for the saved-reference status card. */
+  sequence: MovementReferenceSequence | null;
   onReferenceSaved: (
     record: ReferencePoseRecord,
     sequence: MovementReferenceSequence | null,
     videoUrl: string | null,
   ) => void;
+  onReferenceDeleted: () => void;
   onStartSession: () => void;
   onBackToHome: () => void;
 }
@@ -207,7 +210,9 @@ function buildSequence(
 
 export function ReferenceSetup({
   reference,
+  sequence: activeSequence,
   onReferenceSaved,
+  onReferenceDeleted,
   onStartSession,
   onBackToHome,
 }: ReferenceSetupProps) {
@@ -237,6 +242,8 @@ export function ReferenceSetup({
     approved: boolean | null;
   } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
 
   function resetFlow() {
     if (uploadedUrl) URL.revokeObjectURL(uploadedUrl);
@@ -444,6 +451,26 @@ export function ReferenceSetup({
     }
   }
 
+  // Remove the saved reference (both the static record and the animated
+  // sequence) — owner privacy: a deleted reference leaves no guide.
+  function handleDeleteReference() {
+    if (!reference) return;
+    setDeleting(true);
+    setDeleteFailure(null);
+    void dataApi
+      .deleteReferencePose()
+      .then(() => deleteMovementSequence())
+      .then(() => {
+        onReferenceDeleted();
+      })
+      .catch(() => {
+        setDeleteFailure(
+          'The reference could not be removed. Please check your internet connection and try again.',
+        );
+      })
+      .finally(() => setDeleting(false));
+  }
+
   function handleSave() {
     if (!review) return;
     const record =
@@ -600,15 +627,47 @@ export function ReferenceSetup({
 
       {reference && step === 'setup' && (
         <Card className="mt-6 max-w-[640px] border-l-4 border-sky-400">
-          <p className="text-lg text-slate-700">
-            You already have a saved reference — estimated{' '}
-            <span className="font-semibold">{formatAngle(reference.referenceAngleDeg)}</span>,
-            physiotherapist approval:{' '}
-            <span className="font-semibold">
-              {reference.reportedApproval.approved ? 'reported as approved' : 'not yet'}
-            </span>
-            . Uploading a new video will replace it only after you save.
+          <p className="text-lg font-medium text-slate-800">Your saved reference</p>
+          <dl className="mt-3 space-y-2 text-lg text-slate-700">
+            <div className="flex justify-between">
+              <dt>Reference angle (estimated)</dt>
+              <dd className="font-semibold">{formatAngle(reference.referenceAngleDeg)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt>Shoulder</dt>
+              <dd className="font-semibold capitalize">{reference.shoulderSide}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt>Physiotherapist approval</dt>
+              <dd className="font-semibold">
+                {reference.reportedApproval.approved ? 'reported as approved' : 'not yet'}
+              </dd>
+            </div>
+          </dl>
+          {activeSequence ? (
+            <p className="mt-3 text-base text-emerald-700">
+              The moving guide is active for your sessions.
+            </p>
+          ) : (
+            <p className="mt-3 text-base text-slate-500">
+              The moving guide is not available — your outline shows a single held pose.
+            </p>
+          )}
+          <p className="mt-1 text-base text-slate-500">
+            Uploading a new video will replace it only after you save.
           </p>
+          <div className="mt-4 flex gap-3">
+            <Button
+              onClick={handleDeleteReference}
+              disabled={deleting}
+              className="flex-1 bg-white text-rose-700 ring-1 ring-rose-300 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {deleting ? 'Removing…' : 'Remove reference'}
+            </Button>
+          </div>
+          {deleteFailure && (
+            <p className="mt-3 text-base text-amber-700">{deleteFailure}</p>
+          )}
         </Card>
       )}
 

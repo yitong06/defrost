@@ -29,5 +29,9 @@ export function createMockDataApi(): DataApi {
       if (!json) return null;
       return parseReference(json);
     },
+
+    async deleteReferencePose(): Promise<void> {
+      window.localStorage.removeItem(REFERENCE_STORAGE_KEY);
+    },
   };
 }
