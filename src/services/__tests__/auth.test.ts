@@ -2,22 +2,43 @@
 // is fully mocked; no emulator or production Firebase is touched.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-// Mock firebase/app -> firebase.ts singletons stay controllable.
-vi.mock('../firebase', () => {
+// Mock firebase/app -> firebase.ts singletons stay controllable. Mocks are
+// declared with vi.hoisted so both the vi.mock factories and the tests below
+// share ONE typed mock instance (no unsafe casts of the real Auth types).
+const {
+  authStateReadyMock,
+  onAuthStateChangedMock,
+} = vi.hoisted(() => {
   const listeners: Array<(user: unknown) => void> = [];
-  const auth = {
-    currentUser: null as unknown,
-    authStateReady: vi.fn(async () => undefined),
-    onAuthStateChanged: vi.fn((_a: unknown, cb: (user: unknown) => void) => {
+  const authStateReadyMock = vi.fn(async () => undefined);
+  const onAuthStateChangedMock = vi.fn(
+    (_auth: unknown, cb: (user: unknown) => void) => {
       listeners.push(cb);
       return () => {
         const idx = listeners.indexOf(cb);
         if (idx >= 0) listeners.splice(idx, 1);
       };
-    }),
-  };
-  return { auth, db: {}, default: {}, __listeners: listeners };
+    },
+  );
+  return { authStateReadyMock, onAuthStateChangedMock };
 });
+
+const currentUserHolder: { current: unknown } = { current: null };
+
+vi.mock('../firebase', () => ({
+  auth: {
+    get currentUser() {
+      return currentUserHolder.current;
+    },
+    set currentUser(user: unknown) {
+      currentUserHolder.current = user;
+    },
+    authStateReady: () => authStateReadyMock(),
+    onAuthStateChanged: (...args: unknown[]) => onAuthStateChangedMock(...args),
+  },
+  db: {},
+  default: {},
+}));
 
 const signInAnonymouslyMock = vi.fn();
 const signInWithEmailAndPasswordMock = vi.fn();
@@ -34,11 +55,10 @@ vi.mock('firebase/auth', () => ({
   signOut: (...a: unknown[]) => signOutMock(...a),
   sendPasswordResetEmail: (...a: unknown[]) => sendPasswordResetEmailMock(...a),
   linkWithCredential: (...a: unknown[]) => linkWithCredentialMock(...a),
-  onAuthStateChanged: vi.fn(),
-  EmailAuthProvider: { credential: (...a: unknown[]) => credentialMock(...a) },
+  onAuthStateChanged: onAuthStateChangedMock,
+  EmailAuthProvider: { credential: (email: string, password: string) => credentialMock(email, password) },
 }));
 
-import { auth } from '../firebase';
 import {
   ensureSignedIn,
   resumeGuestAccess,
@@ -51,7 +71,6 @@ import {
   currentPatientId,
   subscribeToAuthState,
   waitForAuthRestoration,
-  AuthError,
 } from '../auth';
 
 interface MockUser {
@@ -70,10 +89,8 @@ function permanentUser(uid = 'perm-uid-1', email = 'patient@example.com'): MockU
 }
 
 // The service reads auth.currentUser via the mocked module object.
-const authObj = auth as unknown as { currentUser: unknown };
-
 function setCurrentUser(user: MockUser | null): void {
-  authObj.currentUser = user;
+  currentUserHolder.current = user;
 }
 
 beforeEach(() => {
@@ -108,7 +125,7 @@ describe('existing anonymous authentication', () => {
 
 describe('auth-state restoration', () => {
   it('waits for initial restoration before creating a guest', async () => {
-    const ready = (auth as { authStateReady: ReturnType<typeof vi.fn> }).authStateReady;
+    const ready = authStateReadyMock;
     let resolveReady: () => void = () => {};
     ready.mockReset().mockReturnValue(new Promise<void>((res) => { resolveReady = res; }));
     const pending = ensureSignedIn();
@@ -119,7 +136,7 @@ describe('auth-state restoration', () => {
   });
 
   it('restores an existing identity instead of creating a guest', async () => {
-    const ready = (auth as { authStateReady: ReturnType<typeof vi.fn> }).authStateReady;
+    const ready = authStateReadyMock;
     let resolveReady: () => void = () => {};
     ready.mockReset().mockReturnValue(new Promise<void>((res) => { resolveReady = res; }));
     const pending = ensureSignedIn();
@@ -307,18 +324,17 @@ describe('password reset & status', () => {
     expect(getAccountStatus()).toMatchObject({ uid: 'p1', method: 'password', isAnonymous: false, email: 'patient@example.com' });
   });
 
-  it('subscribeToAuthState forwards onAuthStateChanged emissions', async () => {
-    const { onAuthStateChanged } = await import('firebase/auth') as {
-      onAuthStateChanged: ReturnType<typeof vi.fn>;
-    };
+  it('subscribeToAuthState forwards onAuthStateChanged emissions', () => {
+    onAuthStateChangedMock.mockClear();
     const unsub = subscribeToAuthState(() => undefined);
-    expect(onAuthStateChanged).toHaveBeenCalled();
+    expect(onAuthStateChangedMock).toHaveBeenCalledTimes(1);
     expect(typeof unsub).toBe('function');
     unsub();
   });
 
   it('waitForAuthRestoration delegates to auth.authStateReady()', async () => {
-    const ready = (auth as { authStateReady: ReturnType<typeof vi.fn> }).authStateReady;
+    const ready = authStateReadyMock;
+    ready.mockClear();
     await waitForAuthRestoration();
     expect(ready).toHaveBeenCalled();
   });

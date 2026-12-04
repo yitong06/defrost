@@ -66,7 +66,6 @@ describe.skipIf(!OPT_IN)('account auth emulator suite (manual, opt-in)', () => {
     process.env.FIRESTORE_EMULATOR_HOST = FIRESTORE_HOST;
 
     const firebaseMod = await import('../firebase');
-    const authMod = await import('firebase/auth');
     const fsMod = await import('firebase/firestore');
     const services = await import('../auth');
 
