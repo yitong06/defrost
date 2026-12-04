@@ -77,6 +77,30 @@ export {
   DEFAULT_ONE_EURO_CONFIG,
 } from './oneEuroFilter';
 export type { OneEuroFilterConfig } from './oneEuroFilter';
+export {
+  MovementSequenceRecorder,
+  DEFAULT_SEQUENCE_RECORDER_CONFIG,
+  withSequenceApproval,
+} from './movementSequenceRecorder';
+export type {
+  SequenceRecorderConfig,
+  SequenceQuality,
+  SequenceRecordingResult,
+  RecordingStatus,
+} from './movementSequenceRecorder';
+export {
+  GhostSequencePlayer,
+  DEFAULT_MAX_INTERPOLATION_GAP_MS,
+} from './ghostSequencePlayer';
+export type {
+  GhostPlaybackState,
+  InterpolatedFrame,
+} from './ghostSequencePlayer';
+export { computeAnimatedGhostPoints } from './animatedGhost';
+export type {
+  MovementReferenceSequence,
+  MovementSequenceFrame,
+} from './types';
 export { isMeasurementFresh, MEASUREMENT_FRESHNESS_MS } from './measurementFreshness';
 export {
   DiagnosticsRecorder,
