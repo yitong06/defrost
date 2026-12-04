@@ -60,3 +60,42 @@ export { buildMovementComparison } from './movementComparison';
 export type { MovementComparison } from './movementComparison';
 export { SessionAggregator } from './sessionAggregation';
 export type { SessionSummary } from './sessionAggregation';
+export {
+  diagnoseFrame,
+  guidanceById,
+  GuidanceStabiliser,
+  PositioningGuide,
+  BOUNDARY_MARGIN,
+} from './positioningGuidance';
+export type {
+  PositioningGuidance,
+  PositioningGuidanceId,
+} from './positioningGuidance';
+export { isMeasurementFresh, MEASUREMENT_FRESHNESS_MS } from './measurementFreshness';
+export {
+  DiagnosticsRecorder,
+  samplesToCsv,
+  reportToJson,
+} from './diagnosticsMetrics';
+export type {
+  DiagnosticsSample,
+  DiagnosticsContext,
+  DiagnosticsReport,
+} from './diagnosticsMetrics';
+export {
+  POSE_MODEL_VARIANTS,
+  poseConfigForVariant,
+} from './poseDetection';
+export type {
+  PoseModelVariant,
+  PoseModelDescriptor,
+} from './poseDetection';
+export { StableReferenceCapture } from './stableReferenceCapture';
+export type {
+  CaptureWindowFrame,
+  StableCaptureConfig,
+  StableCaptureProgress,
+  StableCaptureResult,
+  StableCaptureRejection,
+} from './stableReferenceCapture';
+export { DEFAULT_STABLE_CAPTURE_CONFIG } from './stableReferenceCapture';
