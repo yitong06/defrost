@@ -111,7 +111,7 @@ describe('isValidMovementSequence', () => {
     const seq = validSequence();
     const wrongCount = seq.frames.map((f, i) =>
       i === 0
-        ? { ...f, landmarks: [...f.landmarks.slice(0, 32), landmark()] }
+        ? { ...f, landmarks: f.landmarks.slice(0, 32) } // exactly 32 landmarks
         : f,
     );
     const first = wrongCount[0];
@@ -231,17 +231,30 @@ describe('saveMovementSequence', () => {
 });
 
 describe('getActiveMovementSequence', () => {
+  // DocumentSnapshot mock reproducing the Firebase modular SDK interface:
+  // exists() and data() are METHODS. The production service calls
+  // snapshot.exists(), so property-style mocks fail with "exists is not a
+  // function" — these helpers keep the mock shape honest.
+  function snapshotOf(data: Record<string, unknown> | null): {
+    exists(): boolean;
+    data(): Record<string, unknown>;
+  } {
+    return {
+      exists: () => data !== null,
+      data: () => data ?? {},
+    };
+  }
+
   it('returns null when no document exists (static fallback path)', async () => {
-    getDocMock.mockResolvedValue({ exists: false, data: () => ({}) });
+    getDocMock.mockResolvedValue(snapshotOf(null));
     expect(await getActiveMovementSequence()).toBeNull();
   });
 
   it('returns the sequence when the stored document is valid', async () => {
     const seq = validSequence();
-    getDocMock.mockResolvedValue({
-      exists: true,
-      data: () => ({ ...seq, serverCreatedAt: { toMillis: () => 1 } }),
-    });
+    getDocMock.mockResolvedValue(
+      snapshotOf({ ...seq, serverCreatedAt: { toMillis: () => 1 } }),
+    );
     const loaded = await getActiveMovementSequence();
     expect(loaded).not.toBeNull();
     expect(loaded?.patientId).toBe(UID);
@@ -250,10 +263,9 @@ describe('getActiveMovementSequence', () => {
 
   it('returns null (not throw) for a corrupt stored document', async () => {
     const seq = validSequence({ maxAngleDeg: 999 });
-    getDocMock.mockResolvedValue({
-      exists: true,
-      data: () => ({ ...seq, serverCreatedAt: { toMillis: () => 1 } }),
-    });
+    getDocMock.mockResolvedValue(
+      snapshotOf({ ...seq, serverCreatedAt: { toMillis: () => 1 } }),
+    );
     expect(await getActiveMovementSequence()).toBeNull();
   });
 
@@ -264,10 +276,9 @@ describe('getActiveMovementSequence', () => {
 
   it('strips the serverCreatedAt sentinel from the returned record', async () => {
     const seq = validSequence();
-    getDocMock.mockResolvedValue({
-      exists: true,
-      data: () => ({ ...seq, serverCreatedAt: { toMillis: () => 1 } }),
-    });
+    getDocMock.mockResolvedValue(
+      snapshotOf({ ...seq, serverCreatedAt: { toMillis: () => 1 } }),
+    );
     const loaded = await getActiveMovementSequence();
     // Not-null guard: a valid stored document must load successfully here.
     expect(loaded).not.toBeNull();
