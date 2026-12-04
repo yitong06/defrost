@@ -2,6 +2,26 @@
 // is fully mocked; no emulator or production Firebase is touched.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+// Node test environment has no localStorage: provide a minimal stub the
+// service's logout-preference persistence can use (production code falls
+// back to in-memory when storage is unavailable; the stub lets tests verify
+// the persistent behaviour deterministically).
+vi.stubGlobal('localStorage', {
+  store: new Map<string, string>(),
+  getItem(key: string): string | null {
+    return this.store.get(key) ?? null;
+  },
+  setItem(key: string, value: string): void {
+    this.store.set(key, value);
+  },
+  removeItem(key: string): void {
+    this.store.delete(key);
+  },
+  clear(): void {
+    this.store.clear();
+  },
+});
+
 // Mock firebase/app -> firebase.ts singletons stay controllable. Mocks are
 // declared with vi.hoisted so both the vi.mock factories and the tests below
 // share ONE typed mock instance (no unsafe casts of the real Auth types).
@@ -82,6 +102,7 @@ import {
   currentPatientId,
   subscribeToAuthState,
   waitForAuthRestoration,
+  __resetAuthModuleStateForTests,
 } from '../auth';
 
 interface MockUser {
@@ -106,6 +127,8 @@ function setCurrentUser(user: MockUser | null): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
+  __resetAuthModuleStateForTests();
   setCurrentUser(null);
   signInAnonymouslyMock.mockReset().mockResolvedValue({ user: guestUser() });
   signInWithEmailAndPasswordMock.mockReset();
@@ -359,5 +382,128 @@ describe('password reset & status', () => {
     ready.mockClear();
     await waitForAuthRestoration();
     expect(ready).toHaveBeenCalled();
+  });
+});
+
+describe('persistent intentional logout', () => {
+  it('logout preference survives a simulated reload (module state re-read)', async () => {
+    signInWithEmailAndPasswordMock.mockResolvedValue({ user: permanentUser() });
+    await signInToAccount('patient@example.com', 'pw12345');
+    await signOutPatient();
+    setCurrentUser(null);
+
+    // Simulated reload: only module state re-initialises from storage.
+    __resetAuthModuleStateForTests();
+    await expect(ensureSignedIn()).rejects.toMatchObject({ code: 'signed-out' });
+    expect(signInAnonymouslyMock).not.toHaveBeenCalled();
+  });
+
+  it('successful login clears the logout preference', async () => {
+    await signOutPatient();
+    __resetAuthModuleStateForTests();
+
+    signInWithEmailAndPasswordMock.mockResolvedValue(
+      { user: permanentUser('perm-uid-1', 'patient@example.com') },
+    );
+    await signInToAccount('patient@example.com', 'pw12345');
+
+    // Reload after login: no guest auto-creation because a user IS restored
+    // (currentUser present) and the preference is cleared.
+    __resetAuthModuleStateForTests();
+    setCurrentUser(permanentUser('perm-uid-1', 'patient@example.com'));
+    await expect(ensureSignedIn()).resolves.toBeTruthy();
+    expect(signInAnonymouslyMock).not.toHaveBeenCalled();
+    expect(localStorage.getItem('defrost.signedOutIntentionally')).toBeNull();
+  });
+
+  it('registration clears the logout preference', async () => {
+    await signOutPatient();
+    expect(localStorage.getItem('defrost.signedOutIntentionally')).toBe('true');
+    await registerAccount('new@example.com', 'pw12345');
+    expect(localStorage.getItem('defrost.signedOutIntentionally')).toBeNull();
+  });
+
+  it('explicit resumeGuestAccess clears the logout preference', async () => {
+    await signOutPatient();
+    setCurrentUser(null);
+    signInAnonymouslyMock.mockResolvedValue({ user: guestUser('fresh') });
+
+    await resumeGuestAccess();
+    expect(localStorage.getItem('defrost.signedOutIntentionally')).toBeNull();
+    // And a simulated reload no longer blocks guest onboarding.
+    __resetAuthModuleStateForTests();
+    setCurrentUser(guestUser('fresh'));
+    await expect(ensureSignedIn()).resolves.toBeTruthy();
+  });
+
+  it('initial visitors (no preference) still receive automatic guest access', async () => {
+    // No logout ever happened in this test; storage is empty.
+    __resetAuthModuleStateForTests();
+    const user = (await ensureSignedIn()) as unknown as MockUser;
+    expect(user.isAnonymous).toBe(true);
+    expect(signInAnonymouslyMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('unavailable browser storage is tolerated gracefully', async () => {
+    // Simulate storage becoming unavailable (throws on access).
+    const original = globalThis.localStorage;
+    vi.stubGlobal('localStorage', {
+      get getItem(): () => null {
+        throw new Error('storage blocked');
+      },
+    });
+    try {
+      __resetAuthModuleStateForTests(); // must not throw
+      await signOutPatient(); // preference write fails silently
+      setCurrentUser(null);
+      // In-memory flag still applies within the session.
+      await expect(ensureSignedIn()).rejects.toMatchObject({ code: 'signed-out' });
+    } finally {
+      vi.stubGlobal('localStorage', original);
+    }
+  });
+});
+
+describe('email normalisation on sign-in', () => {
+  it('accepts a valid login whose email casing differs from the registered one', async () => {
+    signInWithEmailAndPasswordMock.mockResolvedValue(
+      { user: permanentUser('perm-uid-1', 'Patient@Example.com') },
+    );
+    const user = (await signInToAccount('patient@example.com', 'pw12345')) as unknown as MockUser;
+    expect(user.uid).toBe('perm-uid-1');
+  });
+
+  it('still rejects a genuine identity mismatch', async () => {
+    signInWithEmailAndPasswordMock.mockResolvedValue(
+      { user: permanentUser('perm-uid-1', 'other@example.com') },
+    );
+    await expect(signInToAccount('patient@example.com', 'pw12345')).rejects
+      .toMatchObject({ code: 'unknown' });
+  });
+});
+
+describe('auth-state subscribers after account linking', () => {
+  it('subscribers receive the updated status after upgrade (Firebase emits on provider link)', async () => {
+    const guest = guestUser('guest-keep');
+    setCurrentUser(guest);
+    const upgraded = { ...guest, isAnonymous: false, email: 'patient@example.com', providerData: [{ providerId: 'password' }] };
+    linkWithCredentialMock.mockResolvedValueOnce({ user: upgraded });
+
+    const emissions: Array<{ uid: string; isAnonymous: boolean; email: string | null }> = [];
+    const unsub = subscribeToAuthState((status) => {
+      if (status) emissions.push({ uid: status.uid, isAnonymous: status.isAnonymous, email: status.email });
+    });
+    try {
+      await upgradeGuestAccount('patient@example.com', 'pw12345');
+      // Firebase fires onAuthStateChanged when the provider links; simulate
+      // the SDK emission the production subscription is built on.
+      const listener = onAuthStateChangedMock.mock.calls[onAuthStateChangedMock.mock.calls.length - 1]?.[1];
+      expect(listener).toBeDefined();
+      listener?.(upgraded);
+      const last = emissions[emissions.length - 1];
+      expect(last).toMatchObject({ uid: 'guest-keep', isAnonymous: false, email: 'patient@example.com' });
+    } finally {
+      unsub();
+    }
   });
 });

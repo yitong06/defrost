@@ -123,8 +123,40 @@ function toAuthError(err: unknown): AuthError {
 // Auth-state restoration & status
 // ---------------------------------------------------------------------------
 
+// Intentional-logout preference, persisted so a page reload does NOT
+// auto-recreate a guest for a patient who deliberately signed out. The flag
+// stores ONLY the boolean preference — never credentials, passwords or
+// authentication tokens. Unavailable storage (private mode, blocked) is
+// tolerated gracefully: the in-memory flag still applies for this session.
+const LOGOUT_PREFERENCE_KEY = 'defrost.signedOutIntentionally';
+
+function readLogoutPreference(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(LOGOUT_PREFERENCE_KEY) === 'true';
+  } catch {
+    return false; // storage unavailable — behave as an initial visitor
+  }
+}
+
+function writeLogoutPreference(value: boolean): void {
+  try {
+    if (value) {
+      globalThis.localStorage?.setItem(LOGOUT_PREFERENCE_KEY, 'true');
+    } else {
+      globalThis.localStorage?.removeItem(LOGOUT_PREFERENCE_KEY);
+    }
+  } catch {
+    // Storage unavailable — in-memory flag alone governs this session.
+  }
+}
+
 /** A guest signed out intentionally — ensureSignedIn must NOT auto-recreate. */
-let signedOutIntentionally = false;
+let signedOutIntentionally = readLogoutPreference();
+
+function setSignedOutIntentionally(value: boolean): void {
+  signedOutIntentionally = value;
+  writeLogoutPreference(value);
+}
 
 /**
  * Waits for Firebase's INITIAL auth-state restoration (the persisted session
@@ -198,6 +230,14 @@ function withAuthGuard(op: () => Promise<User>): Promise<User> {
 // Single-flight guest sign-in promise (legacy shape preserved).
 let pendingGuestSignIn: Promise<User> | null = null;
 
+/** Test seam: reset module-level auth state between tests. Reads the CURRENT
+ * storage preference (as a fresh page load would). Exposed for tests only. */
+export function __resetAuthModuleStateForTests(): void {
+  signedOutIntentionally = readLogoutPreference();
+  pendingGuestSignIn = null;
+  pendingOperation = null;
+}
+
 /**
  * Resolves once a user is signed in. Creates an anonymous guest ONLY during
  * initial onboarding — never after an intentional sign-out (call
@@ -236,7 +276,7 @@ export function ensureSignedIn(): Promise<User> {
  */
 export function resumeGuestAccess(): Promise<User> {
   return withAuthGuard(async () => {
-    signedOutIntentionally = false;
+    setSignedOutIntentionally(false);
     if (auth.currentUser) return auth.currentUser;
     const cred = await signInAnonymously(auth);
     return cred.user;
@@ -259,6 +299,7 @@ export function registerAccount(email: string, password: string): Promise<User> 
   }
   return withAuthGuard(async () => {
     const cred = await createUserWithEmailAndPassword(auth, email, password);
+    setSignedOutIntentionally(false);
     return cred.user;
   });
 }
@@ -320,13 +361,18 @@ export function signInToAccount(
           'or upgrade your guest account instead to keep your progress.');
       }
     }
-    signedOutIntentionally = false;
+    setSignedOutIntentionally(false);
     try {
       const cred = await signInWithEmailAndPassword(auth, email, password);
       // Guard against an identity race: if the resolved user is not the
       // requested account (e.g. another operation replaced it), the result
       // is not shared with this caller.
-      if (cred.user.email !== email) {
+      // Compare case-insensitively: Firebase preserves the email's casing
+      // as registered, so a patient typing MixedCase@Example.com must not be
+      // rejected as an identity mismatch after a successful sign-in.
+      if (
+        (cred.user.email ?? '').toLowerCase() !== email.trim().toLowerCase()
+      ) {
         throw new AuthError('unknown',
           'Sign-in could not be completed. Please try again.');
       }
@@ -345,7 +391,7 @@ export function signInToAccount(
  */
 export async function signOutPatient(): Promise<void> {
   await signOut(auth);
-  signedOutIntentionally = true;
+  setSignedOutIntentionally(true);
 }
 
 /**

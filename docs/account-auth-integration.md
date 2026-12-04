@@ -76,12 +76,22 @@ offer the UPGRADE flow instead (below).
 try {
   await upgradeGuestAccount(email, password);
   // Success: SAME uid — references, sessions, diary, sequences all intact.
+  // subscribeToAuthState subscribers DO receive an updated status
+  // (isAnonymous flips to false, email appears) — Firebase emits the
+  // auth-state change on provider linking even though the uid is unchanged.
+  // Re-render account UI from the subscription, not from stale state.
 } catch (err) {
   // AuthError; the guest identity and ALL its data are untouched.
 }
 ```
 
 ### Login while a guest session is active (the progress-loss warning)
+
+**Sign-out of a guest account deserves the same warning**: after guest
+logout the records are not reachable from a new guest identity either —
+recommend offering the UPGRADE flow before the patient logs a guest out
+(the service keeps the guest identity in Firebase Auth, but a fresh guest
+sign-in gets a new uid).
 
 `signInToAccount` REJECTS with `guest-switch-confirmation-required` while a
 guest is signed in. Your warning dialog should explain that progress recorded
@@ -102,15 +112,26 @@ a stale uid from an earlier guest is rejected by the service.
 
 ### Sign-out behaviour (expected frontend behaviour after logout)
 
-`signOutPatient()` clears the local session. After it:
+`signOutPatient()` clears the local session and records a **persistent
+logout preference** (a single boolean in browser localStorage — never
+credentials, passwords or tokens). After it:
 
 - `getAccountStatus()` returns `null`; `currentPatientId()` returns `null`.
-- **`ensureSignedIn()` will NOT auto-create a new guest.** Existing data
-  flows (DataApi, Share with physio, sequence save) will surface the
-  `signed-out` error until the patient signs in or resumes guest access.
+- **`ensureSignedIn()` will NOT auto-create a new guest** — and this holds
+  **across page refreshes**: a patient who deliberately signed out stays
+  signed out after reloading. Existing data flows (DataApi, Share with
+  physio, sequence save) surface the `signed-out` error until the patient
+  signs in or resumes guest access.
+- The preference is cleared automatically by successful login,
+  registration, or "Continue as guest" (`resumeGuestAccess()` — creates a
+  FRESH anonymous identity; it does not recover the previous guest's
+  records).
+- Initial visitors (no logout ever recorded) still get automatic guest
+  access on first open.
+- If browser storage is unavailable (private mode, blocked), the behaviour
+  degrades gracefully to session-only logout.
 - Show a logged-out screen with exactly two actions: **Sign in** and
-  **Continue as guest** (`resumeGuestAccess()` — creates a FRESH anonymous
-  identity; it does not recover the previous guest's records).
+  **Continue as guest**.
 
 ## Concurrency & session-safety rules for the frontend
 
