@@ -185,6 +185,50 @@ describe('export helpers', () => {
     expect(lines[2]).toBe('1100.0,30.1,0,,0');
   });
 
+  it('experimental columns appear in the CSV only when present (Phase 1 compatibility)', () => {
+    // Phase 1 samples: no experimental block → original columns only.
+    const phase1 = samplesToCsv([sample(1000, 25, true, 45)]);
+    expect(phase1.split('\n')[0]).toBe(
+      'timestamp_ms,latency_ms,tracking_valid,angle_deg,stationary',
+    );
+    // Phase 2 samples: extended columns, nulls explicit as empty cells.
+    const phase2 = samplesToCsv([
+      { ...sample(1000, 25, true, 45), experimental: {
+        angle3dDeg: 47.2, repetitionCount: 2, repetitionPhase: 'upper',
+        torsoInclinationDeg: 3.1, shoulderElevationFraction: 0.05,
+        alignmentObservation: 'aligned', referenceInclinationDiffDeg: null,
+        orientationRotationDeg: -8.0, stablePeakDeg: null, maxAngleDeg: 60,
+      } },
+    ]);
+    const lines = phase2.split('\n');
+    expect(lines[0]).toContain('exp_angle_3d_deg');
+    expect(lines[0]).toContain('exp_stable_peak_deg');
+    expect(lines[1]).toContain('47.2');
+    expect(lines[1]).toContain('aligned');
+    // null experimental values are explicit empty cells, not stale values.
+    expect(lines[1]!.endsWith(',,60')).toBe(true);
+  });
+
+  it('JSON export embeds experimental definitions and observations when samples are provided', () => {
+    const r = new DiagnosticsRecorder(CONTEXT);
+    r.record({
+      ...sample(1000, 25, true, 45),
+      experimental: {
+        angle3dDeg: null, repetitionCount: 1, repetitionPhase: 'resting',
+        torsoInclinationDeg: 2, shoulderElevationFraction: 0.01,
+        alignmentObservation: 'aligned', referenceInclinationDiffDeg: null,
+        orientationRotationDeg: null, stablePeakDeg: 45, maxAngleDeg: 45,
+      },
+    });
+    const parsed = JSON.parse(reportToJson(r.report(), r.collectedSamples));
+    expect(parsed.metricDefinitions.angle3dDeg).toContain('EXPERIMENTAL');
+    expect(parsed.observations).toHaveLength(1);
+    expect(parsed.observations[0].experimental.stablePeakDeg).toBe(45);
+    // Without samples: no observations array (Phase 1 compatibility).
+    const plain = JSON.parse(reportToJson(r.report()));
+    expect(plain.observations).toBeUndefined();
+  });
+
   it('JSON export round-trips the report', () => {
     const r = new DiagnosticsRecorder(CONTEXT);
     r.record(sample(1000, 25, true, 45));

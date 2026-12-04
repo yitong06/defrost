@@ -82,6 +82,10 @@ conventional, explainable mathematics and state machines:
 | Ghost overlay | Torso-relative normalisation (mid-hip anchor, torso-length scale) + re-anchoring to the live pose; one shared video→canvas transform |
 | Session aggregation | Observation-driven max-angle, engine-authoritative pause count, valid-frame ratio |
 | Measurement freshness | performance.now()-based staleness guard for display |
+| Repetition recognition (Phase 2, experimental) | Time-hysteresis finite state machine over the angle series; observed cycles, FPS-independent |
+| Stable peak estimation (Phase 2, experimental) | Time-window consistency qualification; spike-resistant |
+| Body alignment analysis (Phase 2, experimental) | Aspect-correct torso/shoulder geometry, scale-invariant fractions, phase-guarded reference comparison |
+| 3D pose analysis (Phase 2, experimental) | World-landmark vector angles and orientation estimates |
 
 These are deterministic, testable (188 unit tests) and tunable —
 deliberately lightweight for smartphone browsers.
@@ -98,6 +102,10 @@ deliberately lightweight for smartphone browsers.
 | Session aggregation + pause counting | Unit-verified incl. end-while-paused contract |
 | Lite vs Full benchmark | **Harness ready (`sandbox/diagnostics.html`); no measurements collected** |
 | Goniometer accuracy | **Procedure ready (`docs/goniometer-testing.md`); no data** |
+| Repetition counting | Unit-verified state machine; **real-camera accuracy vs manual counts pending** |
+| Body alignment observations | Unit-verified geometry; **live false-positive rate pending** |
+| Stable peak estimator | Unit-verified; **comparison vs production max pending** |
+| 3D angle / orientation | Unit-verified math; **agreement vs 2D pending; not assumed more accurate** |
 
 No benchmark or accuracy numbers exist yet. Any performance claims in
 the demo must come from the CSV/JSON exports of the diagnostics page

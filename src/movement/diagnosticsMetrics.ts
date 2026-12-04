@@ -44,6 +44,33 @@ export interface DiagnosticsSample {
    * intentional arm movements never contaminate it.
    */
   stationary: boolean;
+  /**
+   * EXPERIMENTAL measurements (Phase 2), OPTIONAL so Phase 1 callers
+   * stay compatible. Unavailable values are represented EXPLICITLY as
+   * null — never stale live values.
+   */
+  experimental?: {
+    /** Experimental 3D shoulder angle (deg) or null when unavailable. */
+    angle3dDeg: number | null;
+    /** Repetition count at this observation (cumulative). */
+    repetitionCount: number;
+    /** Current repetition movement phase. */
+    repetitionPhase: string;
+    /** Torso inclination (deg) or null. */
+    torsoInclinationDeg: number | null;
+    /** Shoulder elevation fraction or null. */
+    shoulderElevationFraction: number | null;
+    /** Published alignment observation id. */
+    alignmentObservation: string;
+    /** Reference-relative inclination difference (deg) or null. */
+    referenceInclinationDiffDeg: number | null;
+    /** Body orientation rotation estimate (deg) or null. */
+    orientationRotationDeg: number | null;
+    /** Experimental stable peak (deg) or null. */
+    stablePeakDeg: number | null;
+    /** Production-definition max angle so far (deg) or null. */
+    maxAngleDeg: number | null;
+  };
 }
 
 export interface DiagnosticsContext {
@@ -220,17 +247,51 @@ export class DiagnosticsRecorder {
 }
 
 /** CSV export: one row per sample + a header. Dev-only, numeric data. */
+const EXPERIMENTAL_CSV_COLUMNS: Array<
+  [keyof NonNullable<DiagnosticsSample['experimental']>, string]
+> = [
+  ['angle3dDeg', 'exp_angle_3d_deg'],
+  ['repetitionCount', 'exp_repetition_count'],
+  ['repetitionPhase', 'exp_repetition_phase'],
+  ['torsoInclinationDeg', 'exp_torso_inclination_deg'],
+  ['shoulderElevationFraction', 'exp_shoulder_elevation_fraction'],
+  ['alignmentObservation', 'exp_alignment_observation'],
+  ['referenceInclinationDiffDeg', 'exp_reference_inclination_diff_deg'],
+  ['orientationRotationDeg', 'exp_orientation_rotation_deg'],
+  ['stablePeakDeg', 'exp_stable_peak_deg'],
+  ['maxAngleDeg', 'exp_max_angle_deg'],
+];
+
+const fmt = (v: number | string | null | undefined) =>
+  v === null || v === undefined ? '' : String(v);
+
 export function samplesToCsv(samples: DiagnosticsSample[]): string {
-  const header = 'timestamp_ms,latency_ms,tracking_valid,angle_deg,stationary';
-  const rows = samples.map((s) =>
-    [
+  const hasExperimental = samples.some((s) => s.experimental !== undefined);
+  const header = hasExperimental
+    ? [
+        'timestamp_ms',
+        'latency_ms',
+        'tracking_valid',
+        'angle_deg',
+        'stationary',
+        ...EXPERIMENTAL_CSV_COLUMNS.map(([, name]) => name),
+      ].join(',')
+    : 'timestamp_ms,latency_ms,tracking_valid,angle_deg,stationary';
+  const rows = samples.map((s) => {
+    const base = [
       s.timestamp.toFixed(1),
       s.latencyMs.toFixed(1),
       s.trackingValid ? '1' : '0',
       s.angleDeg === null ? '' : s.angleDeg.toFixed(2),
       s.stationary ? '1' : '0',
-    ].join(','),
-  );
+    ];
+    if (!hasExperimental) return base.join(',');
+    const exp = s.experimental;
+    return [
+      ...base,
+      ...EXPERIMENTAL_CSV_COLUMNS.map(([key]) => fmt(exp ? exp[key] : null)),
+    ].join(',');
+  });
   return [header, ...rows].join('\n');
 }
 
@@ -267,11 +328,62 @@ export const METRIC_DEFINITIONS: Record<string, string> = {
     '"cold"/"cached").',
 };
 
-/** JSON export of a finished report (no images, no identifiers). */
-export function reportToJson(report: DiagnosticsReport): string {
-  return JSON.stringify(
-    { metricDefinitions: METRIC_DEFINITIONS, ...report },
-    null,
-    2,
-  );
+/**
+ * Experimental measurement definitions, embedded in JSON exports when
+ * experimental data is present.
+ */
+export const EXPERIMENTAL_METRIC_DEFINITIONS: Record<string, string> = {
+  angle3dDeg:
+    'EXPERIMENTAL 3D shoulder angle from MediaPipe world landmarks (model-estimated ' +
+    'depth, NOT a clinical measurement; not assumed more accurate than 2D).',
+  repetitionCount:
+    'EXPERIMENTAL observed movement cycles (finite state machine). Observed cycles, ' +
+    'NOT prescribed-target achievement.',
+  repetitionPhase: 'EXPERIMENTAL current state machine phase.',
+  torsoInclinationDeg:
+    'EXPERIMENTAL observable torso inclination from vertical (aspect-correct).',
+  shoulderElevationFraction:
+    'EXPERIMENTAL shoulder elevation difference as a fraction of shoulder width.',
+  alignmentObservation:
+    'EXPERIMENTAL neutral alignment observation id (never a medical assessment).',
+  referenceInclinationDiffDeg:
+    'EXPERIMENTAL phase-guarded reference-relative inclination difference (null when ' +
+    'the movement phase is not comparable).',
+  orientationRotationDeg:
+    'EXPERIMENTAL approximate geometric orientation estimate — ambiguous between ' +
+    'rotation and lean; not an anatomical rotation measurement.',
+  stablePeakDeg:
+    'EXPERIMENTAL time-qualified stable peak; the production maxMeasuredAngleDeg ' +
+    'definition is unchanged.',
+  maxAngleDeg:
+    'Production-definition max angle observed in this diagnostic session.',
+};
+
+/**
+ * JSON export of a finished report, optionally with the per-observation
+ * experimental samples. No images, no identifiers.
+ */
+export function reportToJson(
+  report: DiagnosticsReport,
+  samples?: readonly DiagnosticsSample[],
+): string {
+  const payload: Record<string, unknown> = {
+    metricDefinitions: METRIC_DEFINITIONS,
+    ...report,
+  };
+  if (samples && samples.length > 0) {
+    payload.metricDefinitions = {
+      ...METRIC_DEFINITIONS,
+      ...EXPERIMENTAL_METRIC_DEFINITIONS,
+    };
+    payload.observations = samples.map((s) => ({
+      timestamp: s.timestamp,
+      latencyMs: s.latencyMs,
+      trackingValid: s.trackingValid,
+      angleDeg: s.angleDeg,
+      stationary: s.stationary,
+      ...(s.experimental ? { experimental: s.experimental } : {}),
+    }));
+  }
+  return JSON.stringify(payload, null, 2);
 }
