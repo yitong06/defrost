@@ -6,7 +6,8 @@ export type RouteName =
   | 'share-with-physio'
   | 'coming-soon'
   | 'pause'
-  | 'camera-placeholder'
+  | 'camera'
+  | 'set-reference'
   | 'reference';
 
 export const NAV_ITEMS: { route: RouteName; label: string }[] = [

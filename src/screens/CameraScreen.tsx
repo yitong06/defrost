@@ -17,6 +17,7 @@ import { Card } from '../components/Card';
 interface CameraScreenProps {
   reference: ReferencePoseRecord | null;
   onBackToHome: () => void;
+  onSetUpReference: () => void;
 }
 
 interface CameraErrorState {
@@ -40,7 +41,7 @@ function formatAngle(value: number | null): string {
   return value === null || !Number.isFinite(value) ? '-' : `${Math.round(value)}°`;
 }
 
-export function CameraScreen({ reference, onBackToHome }: CameraScreenProps) {
+export function CameraScreen({ reference, onBackToHome, onSetUpReference }: CameraScreenProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   // Engine objects live in refs so cleanup never depends on React state.
@@ -274,6 +275,20 @@ export function CameraScreen({ reference, onBackToHome }: CameraScreenProps) {
           <p className="mt-3 text-base text-slate-500">
             Your video stays on your device and is never uploaded.
           </p>
+          {!reference && (
+            <Card className="mt-4 border-l-4 border-amber-400">
+              <p className="text-lg text-slate-700">
+                No reference yet — your ghost guide and Baseline/Target appear after
+                you record one.
+              </p>
+              <Button
+                onClick={onSetUpReference}
+                className="mt-3 bg-sky-700 text-white hover:bg-sky-800"
+              >
+                Set up reference
+              </Button>
+            </Card>
+          )}
         </div>
         <div className="flex w-1/3 flex-col gap-4">
           <Card>

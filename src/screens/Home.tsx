@@ -1,4 +1,4 @@
-import { Activity, BookHeart, Share2, TrendingUp } from 'lucide-react';
+import { Activity, BookHeart, Camera, Share2, TrendingUp } from 'lucide-react';
 import type { RouteName } from '../components/Sidebar';
 
 interface HomeProps {
@@ -30,6 +30,12 @@ const cards: { route: RouteName; title: string; description: string; icon: typeo
     description: 'Send your records to your physiotherapist.',
     icon: Share2,
   },
+  {
+    route: 'set-reference',
+    title: 'Set up reference',
+    description: 'Record the movement your physiotherapist approved.',
+    icon: Camera,
+  },
 ];
 
 export function Home({ onNavigate }: HomeProps) {
@@ -39,7 +45,7 @@ export function Home({ onNavigate }: HomeProps) {
       <p className="mt-3 text-xl text-slate-600">
         Your physiotherapist's guidance, between visits
       </p>
-      <div className="mt-10 grid grid-cols-2 gap-6">
+      <div className="mt-10 grid grid-cols-2 gap-6 xl:grid-cols-3">
         {cards.map(({ route, title, description, icon: Icon }) => (
           <button
             key={route}
