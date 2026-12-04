@@ -33,8 +33,66 @@ interface SampledFrame {
   angleDeg: number;
 }
 
+/** Upload guardrails for real-world phone recordings. */
+const MAX_FILE_BYTES = 200 * 1024 * 1024; // 200 MB
+const MAX_DURATION_S = 60; // one minute of movement is plenty for a reference
+const PRECHECK_SECONDS = 2; // quick usability check before the full run
+const SAMPLE_INTERVAL_S = 0.1; // seek-based sampling: ~10 samples/second
+const MIN_SAMPLES = 10;
+
 function formatAngle(value: number): string {
   return `${Math.round(value)}°`;
+}
+
+function formatDuration(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.round(seconds % 60);
+  return m > 0 ? `${m} min ${s} s` : `${s} seconds`;
+}
+
+/**
+ * Wait until seeking to `time` has produced frame data, then resolve.
+ * Uses the 'seeked' event so sampling is frame-accurate and works at
+ * native speed regardless of video length.
+ */
+function seekTo(video: HTMLVideoElement, time: number): Promise<void> {
+  return new Promise((resolve) => {
+    const onSeeked = () => resolve();
+    video.addEventListener('seeked', onSeeked, { once: true });
+    video.currentTime = time;
+  });
+}
+
+/**
+ * Sample one frame at the video's current position. Returns null when no
+ * usable pose is found (person not visible, angle not computable).
+ */
+function sampleCurrentFrame(
+  pose: PoseDetectionEngine,
+  video: HTMLVideoElement,
+  side: ShoulderSide,
+): SampledFrame | null {
+  const result = pose.detect(video, video.currentTime);
+  if (!result?.landmarks?.length) return null;
+  const landmarks = result.landmarks[0] as unknown as Landmark[];
+  const triple = extractLandmarkTriple(landmarks, side);
+  const angle = triple
+    ? computeShoulderAngle(
+        triple,
+        video.videoWidth || undefined,
+        video.videoHeight || undefined,
+      )
+    : null;
+  if (angle === null || video.videoWidth <= 0 || video.videoHeight <= 0) {
+    return null;
+  }
+  return {
+    landmarks,
+    timestamp: video.currentTime * 1000,
+    videoWidth: video.videoWidth,
+    videoHeight: video.videoHeight,
+    angleDeg: angle,
+  };
 }
 
 /**
@@ -79,10 +137,13 @@ export function ReferenceSetup({
   const [side, setSide] = useState<ShoulderSide>(reference?.shoulderSide ?? 'right');
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
   const [analysisProgress, setAnalysisProgress] = useState(0);
+  const [analysisStage, setAnalysisStage] = useState<'precheck' | 'full'>('precheck');
   const [failureMessage, setFailureMessage] = useState<string | null>(null);
   const [review, setReview] = useState<{
     record: ReferencePoseRecord;
     videoUrl: string;
+    /** Video time (seconds) of the chosen peak frame, for the marker. */
+    peakTimeSec: number;
     approved: boolean | null;
   } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -91,6 +152,7 @@ export function ReferenceSetup({
     if (uploadedUrl) URL.revokeObjectURL(uploadedUrl);
     setUploadedUrl(null);
     setAnalysisProgress(0);
+    setAnalysisStage('precheck');
     setFailureMessage(null);
     setReview(null);
     setStep('setup');
@@ -109,90 +171,97 @@ export function ReferenceSetup({
 
   function handleUpload(file: File) {
     resetFlow();
+    // Friendly guardrails before any processing: real clinic videos can be
+    // huge or far too long for a single exercise reference.
+    if (file.size > MAX_FILE_BYTES) {
+      setFailureMessage(
+        'This video file is too large (over 200 MB). Please ask your physiotherapist for a shorter recording of just the movement.',
+      );
+      return;
+    }
     setUploadedUrl(URL.createObjectURL(file));
   }
 
-  // Analysis: play the uploaded video through the pose engine, sampling
-  // per-frame landmarks and angles. The video never leaves the device.
+  // Validate the uploaded video's metadata: readable, not too long.
+  async function checkVideoFile(): Promise<string | null> {
+    const video = videoRef.current;
+    if (!video) return 'Something went wrong while reading the video. Please try uploading it again.';
+    if (video.error) {
+      return 'This video format could not be read on this device. Please ask your physiotherapist for a standard MP4 recording.';
+    }
+    if (!Number.isFinite(video.duration) || video.duration <= 0) {
+      return 'The video length could not be read. Please try uploading it again.';
+    }
+    if (video.duration > MAX_DURATION_S) {
+      return `This video is ${formatDuration(video.duration)} long. For a movement reference please use a recording of one minute or less.`;
+    }
+    return null;
+  }
+
+  // Analysis: seek-based sampling through the pose engine. The video never
+  // plays in real time — we jump every SAMPLE_INTERVAL_S, which is both
+  // faster than playback and frame-accurate.
   async function analyseVideo() {
     if (!uploadedUrl) return;
     const video = videoRef.current;
     if (!video) return;
     setStep('analysing');
     setAnalysisProgress(0);
+    setAnalysisStage('precheck');
 
     try {
       if (!poseRef.current) poseRef.current = new PoseDetectionEngine();
       const pose = poseRef.current;
       await pose.init();
 
-      await new Promise<void>((resolve) => {
-        const onReady = () => resolve();
-        video.addEventListener('loadeddata', onReady, { once: true });
-        video.currentTime = 0;
-        if (video.readyState >= 2) resolve();
-      });
+      if (!video.src) {
+        await new Promise<void>((resolve) => {
+          const onReady = () => resolve();
+          video.addEventListener('loadeddata', onReady, { once: true });
+          video.load();
+        });
+      }
 
-      const samples: SampledFrame[] = [];
-      let invalidFrames = 0;
-      const duration = video.duration || 0;
+      const fileError = await checkVideoFile();
+      if (fileError) {
+        setFailureMessage(fileError);
+        setStep('setup');
+        return;
+      }
+      const duration = video.duration;
 
-      await new Promise<void>((resolve) => {
-        const onEnded = () => resolve();
-        video.addEventListener('ended', onEnded, { once: true });
-
-        const tick = () => {
-          if (video.ended) {
-            resolve();
-            return;
-          }
-          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-            const result = pose.detect(video, video.currentTime);
-            if (result && result.landmarks && result.landmarks.length > 0) {
-              const landmarks = result.landmarks[0] as unknown as Landmark[];
-              const triple = extractLandmarkTriple(landmarks, side);
-              const angle = triple
-                ? computeShoulderAngle(
-                    triple,
-                    video.videoWidth || undefined,
-                    video.videoHeight || undefined,
-                  )
-                : null;
-              if (
-                angle !== null &&
-                video.videoWidth > 0 &&
-                video.videoHeight > 0
-              ) {
-                samples.push({
-                  landmarks,
-                  timestamp: video.currentTime * 1000,
-                  videoWidth: video.videoWidth,
-                  videoHeight: video.videoHeight,
-                  angleDeg: angle,
-                });
-              } else {
-                invalidFrames++;
-              }
-            } else {
-              invalidFrames++;
-            }
-            if (duration > 0) {
-              setAnalysisProgress(Math.min(100, (video.currentTime / duration) * 100));
-            }
-          }
-          requestAnimationFrame(tick);
-        };
-        video.play();
-        requestAnimationFrame(tick);
-      });
-
-      // Enough usable frames? (floor of 10, mirroring the engine's capture
-      // philosophy: a too-short window is not a usable reference)
-      if (samples.length < 10) {
+      // Phase 1 — quick pre-check: sample the first few seconds. If the
+      // person is never visible there, fail fast with a specific message
+      // instead of processing the whole video.
+      let precheckSeen = 0;
+      for (let t = 0; t < Math.min(PRECHECK_SECONDS, duration); t += SAMPLE_INTERVAL_S) {
+        await seekTo(video, t);
+        if (sampleCurrentFrame(pose, video, side) !== null) precheckSeen++;
+        setAnalysisProgress((t / Math.min(PRECHECK_SECONDS, duration)) * 100);
+      }
+      if (precheckSeen < 2) {
         setFailureMessage(
-          samples.length === 0 && invalidFrames === 0
-            ? 'No movement was found in the video. Please check the video shows the whole upper body.'
-            : 'The person in the video was not clearly visible for long enough. Please upload a video where the shoulder, elbow and hip stay in view.',
+          'No clear upper-body movement was found at the start of this video. Please check the video shows the whole upper body and try again.',
+        );
+        setStep('setup');
+        return;
+      }
+
+      // Phase 2 — full seek-based sampling pass.
+      setAnalysisStage('full');
+      const samples: SampledFrame[] = [];
+      for (let t = 0; t < duration; t += SAMPLE_INTERVAL_S) {
+        await seekTo(video, t);
+        const frame = sampleCurrentFrame(pose, video, side);
+        if (frame) samples.push(frame);
+        setAnalysisProgress(Math.min(100, (t / duration) * 100));
+      }
+
+      // Enough usable frames? (floor mirrors the engine's capture
+      // philosophy: a too-short window is not a usable reference)
+      if (samples.length < MIN_SAMPLES) {
+        setFailureMessage(
+          'The person in the video was not clearly visible for long enough. Please upload a video where the shoulder, elbow and hip stay in view.',
         );
         setStep('setup');
         return;
@@ -221,7 +290,12 @@ export function ReferenceSetup({
         setStep('setup');
         return;
       }
-      setReview({ record: capture.reference, videoUrl: uploadedUrl, approved: null });
+      setReview({
+        record: capture.reference,
+        videoUrl: uploadedUrl,
+        peakTimeSec: peak.timestamp / 1000,
+        approved: null,
+      });
       setStep('review');
     } catch {
       setFailureMessage(
@@ -248,15 +322,59 @@ export function ReferenceSetup({
       .finally(() => setSaving(false));
   }
 
-  // Skeleton preview of the chosen peak pose.
+  // Skeleton preview of the chosen peak pose, drawn over a still of the
+  // video at the same moment — the patient sees exactly which part of
+  // their movement became the reference.
   useEffect(() => {
     if (step !== 'review' && step !== 'saved') return;
     const canvas = previewCanvasRef.current;
-    if (!canvas) return;
+    const video = replayVideoRef.current;
+    if (!canvas || !review) return;
     const ctx = canvas.getContext('2d');
-    if (!ctx || !review) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawSkeleton(ctx, review.record.landmarks, { mirrored: true });
+    if (!ctx) return;
+
+    const drawAt = () => {
+      if (!canvas.width || !canvas.height) {
+        canvas.width = video?.videoWidth || 320;
+        canvas.height = video?.videoHeight || 240;
+      }
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (video && video.videoWidth > 0) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      }
+      drawSkeleton(ctx, review.record.landmarks, { mirrored: true });
+    };
+
+    if (!video) {
+      drawAt();
+      return;
+    }
+    const onSeeked = () => drawAt();
+    video.addEventListener('seeked', onSeeked);
+    if (video.readyState >= 2) {
+      video.currentTime = review.peakTimeSec;
+    } else {
+      video.addEventListener(
+        'loadeddata',
+        () => {
+          video.currentTime = review.peakTimeSec;
+        },
+        { once: true },
+      );
+    }
+    return () => video.removeEventListener('seeked', onSeeked);
+  }, [step, review]);
+
+  // Seek the review video to the chosen pose when it first loads.
+  useEffect(() => {
+    if (step !== 'review') return;
+    const video = replayVideoRef.current;
+    if (!video || !review) return;
+    const onLoaded = () => {
+      video.currentTime = review.peakTimeSec;
+    };
+    video.addEventListener('loadeddata', onLoaded, { once: true });
+    return () => video.removeEventListener('loadeddata', onLoaded);
   }, [step, review]);
 
   return (
@@ -322,8 +440,8 @@ export function ReferenceSetup({
           <Card className="mt-6">
             <p className="text-lg font-medium text-slate-800">Approved exercise video</p>
             <p className="mt-1 text-base text-slate-500">
-              Upload the video your physiotherapist recorded of the approved movement.
-              Make sure the whole upper body is visible.
+              Upload the video your physiotherapist recorded of the approved movement
+              (one minute or shorter). Make sure the whole upper body is visible.
             </p>
             <label htmlFor="video-upload" className="sr-only">
               Upload the approved exercise video
@@ -355,9 +473,13 @@ export function ReferenceSetup({
 
       {step === 'analysing' && (
         <Card className="mt-8 max-w-[640px]">
-          <p className="text-xl font-medium text-slate-800">Analysing movement…</p>
+          <p className="text-xl font-medium text-slate-800">
+            {analysisStage === 'precheck' ? 'Checking the video…' : 'Analysing movement…'}
+          </p>
           <p className="mt-2 text-lg text-slate-600">
-            This takes a moment. The video is processed on your device.
+            {analysisStage === 'precheck'
+              ? 'Making sure the upper body is clearly visible.'
+              : 'Reading the movement, frame by frame. The video is processed on your device.'}
           </p>
           <div className="mt-6 h-3 w-full rounded-full bg-slate-200">
             <div
@@ -375,6 +497,9 @@ export function ReferenceSetup({
               <p className="text-base uppercase tracking-wide text-slate-500">
                 Movement video
               </p>
+              <p className="mt-1 text-base text-slate-500">
+                The marker shows where your reference pose was taken.
+              </p>
               <video
                 ref={replayVideoRef}
                 src={review.videoUrl}
@@ -382,22 +507,35 @@ export function ReferenceSetup({
                 playsInline
                 className="mt-3 w-full rounded-xl bg-slate-900"
               />
+              {/* Timeline marker: where in the movement the reference was picked. */}
+              <div className="mt-2 h-3 w-full rounded-full bg-slate-200">
+                <div
+                  className="h-3 rounded-full bg-sky-600"
+                  style={{
+                    width: '10px',
+                    marginLeft: `calc(${Math.min(100, (review.peakTimeSec / (videoRef.current?.duration || review.peakTimeSec * 2 || 1)) * 100)}% - 5px)`,
+                  }}
+                  title="Reference pose position"
+                />
+              </div>
             </Card>
           </div>
           <div className="flex w-1/3 flex-col gap-4">
             <Card>
               <p className="text-base uppercase tracking-wide text-slate-500">
-                Reference angle (estimated)
+                Reference pose (estimated)
               </p>
               <p className="mt-1 text-4xl font-semibold text-sky-700">
                 {formatAngle(review.record.referenceAngleDeg)}
               </p>
               <canvas
                 ref={previewCanvasRef}
-                width={320}
-                height={240}
                 className="mt-4 w-full rounded-xl bg-slate-900"
               />
+              <p className="mt-2 text-base text-slate-500">
+                This still is taken from your video at the marked position, with the
+                measured outline drawn on top.
+              </p>
               <p className="mt-4 text-xl font-medium text-slate-800">
                 Did your physiotherapist approve this movement?
               </p>
