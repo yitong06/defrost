@@ -47,6 +47,7 @@ export function PainDiary() {
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-base uppercase tracking-wide text-slate-500">
                 <th className="px-6 py-4 font-semibold">Date &amp; time</th>
+                <th className="px-6 py-4 font-semibold">Check-in</th>
                 <th className="px-6 py-4 font-semibold">Pain score</th>
                 <th className="px-6 py-4 font-semibold">Stop condition reported</th>
               </tr>
@@ -55,7 +56,12 @@ export function PainDiary() {
               {entries.map((entry) => (
                 <tr key={entry.timestamp} className="border-b border-slate-100 last:border-0">
                   <td className="px-6 py-4 text-slate-800">{formatDateTime(entry.timestamp)}</td>
-                  <td className="px-6 py-4 font-semibold text-sky-700">{entry.painBefore} / 10</td>
+                  <td className="px-6 py-4 text-slate-800">
+                    {entry.painBefore !== null ? 'Before exercise' : 'After exercise'}
+                  </td>
+                  <td className="px-6 py-4 font-semibold text-sky-700">
+                    {(entry.painBefore ?? entry.painAfter ?? '—')} / 10
+                  </td>
                   <td className="px-6 py-4 text-slate-800">
                     {entry.stopConditionReported ? 'Yes' : 'No'}
                   </td>

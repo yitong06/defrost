@@ -166,3 +166,11 @@ export type {
   StableCaptureRejection,
 } from './stableReferenceCapture';
 export { DEFAULT_STABLE_CAPTURE_CONFIG } from './stableReferenceCapture';
+export {
+  VoiceGuide,
+  VoicePromptScheduler,
+  VOICE_PROMPTS,
+  VOICE_EVENT_PROMPTS,
+  VOICE_COOLDOWN_MS,
+} from './voiceGuidance';
+export type { VoiceEventId } from './voiceGuidance';

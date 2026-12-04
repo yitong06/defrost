@@ -9,19 +9,29 @@ import { GhostSequencePlayer } from '../movement/ghostSequencePlayer';
 import { computeAnimatedGhostPoints } from '../movement/animatedGhost';
 import { buildMovementComparison } from '../movement/movementComparison';
 import { LandmarkSmoother } from '../movement/oneEuroFilter';
+import { SessionAggregator } from '../movement/sessionAggregation';
+import { PositioningGuide } from '../movement/positioningGuidance';
+import { isMeasurementFresh } from '../movement/measurementFreshness';
+import { useVoiceGuide } from '../hooks/useVoiceGuide';
 import type {
   Landmark,
   MovementObservation,
   MovementReferenceSequence,
   ReferencePoseRecord,
 } from '../movement/types';
+import type { SessionSummaryEntry } from '../types/ui';
+import { useDataApi } from '../DataApiContext';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
+import { DemoVideoPlayer } from '../components/DemoVideoPlayer';
 
 interface CameraScreenProps {
   reference: ReferencePoseRecord | null;
   sequence: MovementReferenceSequence | null;
   referenceVideoUrl: string | null;
+  /** Small standard exercise demonstration clip (optional). */
+  demoVideoUrl: string | null;
+  onSessionEnd: (summary: SessionSummaryEntry | null) => void;
   onBackToHome: () => void;
   onSetUpReference: () => void;
 }
@@ -43,6 +53,9 @@ const ERROR_MESSAGES: Record<CameraError['code'], string> = {
     'Something went wrong while starting the camera. Please go back to Home and try again.',
 };
 
+/** Standard demonstration clip shipped with the app (public/demo). */
+const DEFAULT_DEMO_VIDEO = '/demo/standard-exercise.mp4';
+
 function formatAngle(value: number | null): string {
   return value === null || !Number.isFinite(value) ? '-' : `${Math.round(value)}°`;
 }
@@ -51,9 +64,12 @@ export function CameraScreen({
   reference,
   sequence,
   referenceVideoUrl,
+  demoVideoUrl,
+  onSessionEnd,
   onBackToHome,
   onSetUpReference,
 }: CameraScreenProps) {
+  const dataApi = useDataApi();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const replayVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -69,14 +85,30 @@ export function CameraScreen({
   const observationRef = useRef<MovementObservation | null>(null);
   // Session guide player, held in a ref so control buttons can reach it.
   const seqPlayerRef = useRef<GhostSequencePlayer | null>(null);
+  // Session aggregation (ONE summary document on stop — see backend contract).
+  const aggregatorRef = useRef<SessionAggregator | null>(null);
+  // Stabilised positioning guidance (drives the status card + voice).
+  const guideRef = useRef<PositioningGuide | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<CameraErrorState | null>(null);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [currentAngle, setCurrentAngle] = useState<number | null>(null);
+  // Whether the live angle is FRESH (a stale camera must never present an
+  // old value as current — measurementFreshness contract).
+  const [angleFresh, setAngleFresh] = useState(true);
+  const [guidanceMessage, setGuidanceMessage] = useState<string | null>(null);
+  const [guidanceReady, setGuidanceReady] = useState(false);
+  // Pause state: the engine suppresses observations while paused, and the
+  // pause count is recorded on the session summary.
+  const [paused, setPaused] = useState(false);
   // Whether the animated guide is playing (pause/restart control).
   const [playbackPlaying, setPlaybackPlaying] = useState(true);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  // Camera-freeze hint: frames stopped arriving while the session runs.
+  const [freezeWarning, setFreezeWarning] = useState(false);
+
+  const voice = useVoiceGuide(voiceEnabled);
 
   const handleObservation = useCallback(
     (observation: MovementObservation, landmarks: Landmark[] | null) => {
@@ -86,18 +118,46 @@ export function CameraScreen({
       landmarksRef.current = smootherRef.current
         ? smootherRef.current.smooth(landmarks, performance.now())
         : landmarks;
+      aggregatorRef.current?.record(observation);
       setCurrentAngle(observation.angle?.valueDeg ?? null);
-      if (observation.tracking.status !== 'ok') {
-        setStatusMessage(
-          observation.tracking.userMessage ??
-            'Please make sure your upper body is fully visible',
-        );
-      } else {
-        setStatusMessage(null);
+      // Freshness: the displayed angle must be within the freshness window
+      // of NOW (same performance.now() clock as the loop's timestamps).
+      setAngleFresh(
+        isMeasurementFresh(observation.angle ?? null, performance.now()),
+      );
+      // Stabilised positioning guidance replaces the raw tracking status:
+      // hysteresis keeps the message from flickering frame to frame.
+      const guide = guideRef.current;
+      if (guide) {
+        const guidance = guide.update(landmarks);
+        setGuidanceMessage(guidance.isReady ? null : guidance.message);
+        setGuidanceReady(guidance.isReady);
+        voice.speakGuidance(guidance.id);
       }
+      setFreezeWarning(false);
     },
+    // voice is a stable object per mount; speakGuidance closes over the
+    // enabled flag at call time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
+
+  // Camera-freeze watchdog: if the loop stops delivering observations for
+  // a while (camera delivery stall), tell the patient instead of letting
+  // a stale angle read as current.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (paused || loading) return;
+      const last = observationRef.current;
+      if (!last) return;
+      const age = performance.now() - last.timestamp;
+      setFreezeWarning(age > 2000);
+      setAngleFresh(
+        isMeasurementFresh(last.angle ?? null, performance.now()),
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [paused, loading]);
 
   useEffect(() => {
     let cancelled = false;
@@ -127,6 +187,9 @@ export function CameraScreen({
         movementRef.current = movement;
         movement.start();
         smootherRef.current = new LandmarkSmoother();
+        aggregatorRef.current = new SessionAggregator();
+        aggregatorRef.current.bindShoulderSide(reference?.shoulderSide ?? 'right');
+        guideRef.current = new PositioningGuide(reference?.shoulderSide ?? 'right');
 
         const loop = new MovementLoop({
           video,
@@ -137,7 +200,10 @@ export function CameraScreen({
         });
         loopRef.current = loop;
         loop.start();
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          voice.speakEvent('session-start');
+        }
       } catch (err) {
         if (cancelled) return;
         teardownCameraSession(loopRef.current, poseRef.current, cameraRef.current);
@@ -145,6 +211,8 @@ export function CameraScreen({
         poseRef.current = null;
         cameraRef.current = null;
         movementRef.current = null;
+        aggregatorRef.current = null;
+        guideRef.current = null;
         smootherRef.current?.reset();
         smootherRef.current = null;
         setError({ code: err instanceof CameraError ? err.code : 'unknown' });
@@ -162,11 +230,14 @@ export function CameraScreen({
       poseRef.current = null;
       cameraRef.current = null;
       movementRef.current = null;
+      aggregatorRef.current = null;
+      guideRef.current = null;
       smootherRef.current?.reset();
       smootherRef.current = null;
       landmarksRef.current = null;
       observationRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handleObservation, reference]);
 
   // Aspect ratio + canvas backing store from the video's native dimensions
@@ -275,16 +346,81 @@ export function CameraScreen({
     };
   }, [reference, sequence]);
 
-  function handleStopSession() {
-    movementRef.current?.stop();
+  /**
+   * Terminal stop: aggregate the session, persist ONE summary (skipping
+   * empty sessions per the backend contract), then hand the result to the
+   * post-session flow. Pain-stop and normal stop share this path; the
+   * caller decides which screen follows.
+   */
+  function finishSession(stoppedEarly: boolean): void {
+    const movement = movementRef.current;
+    const aggregator = aggregatorRef.current;
+    voice.speakEvent(stoppedEarly ? 'pain-stop' : 'session-end');
+    voice.stop();
+    const summary = aggregator?.summarise() ?? null;
+    if (movement) movement.stop();
     teardownCameraSession(loopRef.current, poseRef.current, cameraRef.current);
     loopRef.current = null;
     poseRef.current = null;
     cameraRef.current = null;
     movementRef.current = null;
-    smootherRef.current?.reset();
+    aggregatorRef.current = null;
+    guideRef.current = null;
     smootherRef.current = null;
-    onBackToHome();
+    landmarksRef.current = null;
+    observationRef.current = null;
+    seqPlayerRef.current?.stop();
+
+    const entry: SessionSummaryEntry | null = summary
+      ? {
+          sessionId: summary.sessionId,
+          timestamp: Date.now(),
+          shoulderSide: summary.shoulderSide,
+          maxMeasuredAngleDeg: summary.maxMeasuredAngleDeg,
+          baselineAngle: reference?.baselineAngle ?? 0,
+          prescribedTargetDeg: summary.prescribedTargetDeg,
+          pauseCount: summary.pauseCount,
+          wasStoppedEarly: stoppedEarly,
+          startedAt: summary.startedAt,
+          endedAt: summary.endedAt,
+          durationSec: summary.durationSec,
+          validFrameRatio: summary.validFrameRatio,
+        }
+      : null;
+
+    const land = () => onSessionEnd(entry);
+    if (entry) {
+      void dataApi
+        .saveSessionSummary(entry)
+        .catch(() => {
+          // The summary is the record of the session: a failed save is
+          // surfaced by the post-session screen's data load, not here —
+          // the patient should still land somewhere coherent.
+        })
+        .finally(land);
+    } else {
+      land();
+    }
+  }
+
+  function handleStopSession() {
+    finishSession(false);
+  }
+
+  function handlePainStop() {
+    finishSession(true);
+  }
+
+  function handleTogglePause() {
+    const movement = movementRef.current;
+    if (!movement) return;
+    if (paused) {
+      movement.resume();
+      setPaused(false);
+    } else {
+      movement.pause();
+      setPaused(true);
+    }
   }
 
   if (error) {
@@ -323,31 +459,47 @@ export function CameraScreen({
       ? 'Not set yet'
       : formatAngle(comparison.prescribedTargetDeg);
 
+  const demoSrc = demoVideoUrl ?? DEFAULT_DEMO_VIDEO;
+
   return (
     <div>
       <h1 className="text-4xl font-bold text-slate-800">Your session</h1>
       <div className="mt-8 flex items-start gap-6">
         <div className="w-2/3">
-          <div
-            className="relative w-full overflow-hidden rounded-2xl bg-slate-900 shadow-sm ring-1 ring-slate-200"
-            style={aspectRatio ? { aspectRatio: String(aspectRatio) } : undefined}
-          >
-            <video
-              ref={videoRef}
-              playsInline
-              muted
-              className="absolute inset-0 h-full w-full object-contain"
-              style={{ transform: 'scaleX(-1)' }}
-            />
-            <canvas
-              ref={canvasRef}
-              className="absolute inset-0 h-full w-full object-contain"
-            />
-            {loading && (
-              <div className="absolute inset-0 flex items-center justify-center bg-slate-900/80">
-                <p className="text-xl text-white">Getting your camera ready…</p>
-              </div>
-            )}
+          <div className="flex items-start gap-4">
+            {/* Small standard exercise demonstration: complements (never
+                replaces) the personalised ghost — interview-driven. */}
+            <div className="hidden shrink-0 lg:block">
+              <DemoVideoPlayer src={demoSrc} />
+            </div>
+            <div
+              className="relative w-full overflow-hidden rounded-2xl bg-slate-900 shadow-sm ring-1 ring-slate-200"
+              style={aspectRatio ? { aspectRatio: String(aspectRatio) } : undefined}
+            >
+              <video
+                ref={videoRef}
+                playsInline
+                muted
+                className="absolute inset-0 h-full w-full object-contain"
+                style={{ transform: 'scaleX(-1)' }}
+              />
+              <canvas
+                ref={canvasRef}
+                className="absolute inset-0 h-full w-full object-contain"
+              />
+              {loading && (
+                <div className="absolute inset-0 flex items-center justify-center bg-slate-900/80">
+                  <p className="text-xl text-white">Getting your camera ready…</p>
+                </div>
+              )}
+              {paused && (
+                <div className="absolute inset-x-0 top-4 flex justify-center">
+                  <span className="rounded-full bg-amber-500/90 px-4 py-1 text-lg font-medium text-white">
+                    Paused
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
           <p className="mt-3 text-base text-slate-500">
             Your video stays on your device and is never uploaded.
@@ -366,6 +518,26 @@ export function CameraScreen({
               </Button>
             </Card>
           )}
+          <div className="mt-4 flex flex-wrap gap-3">
+            <Button
+              onClick={handleTogglePause}
+              className="flex-1 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+            >
+              {paused ? 'Resume session' : 'Pause session'}
+            </Button>
+            <Button
+              onClick={handleStopSession}
+              className="flex-1 bg-rose-600 text-white hover:bg-rose-700"
+            >
+              Stop session
+            </Button>
+            <Button
+              onClick={handlePainStop}
+              className="flex-1 bg-amber-500 text-white hover:bg-amber-600"
+            >
+              Pain — stop now
+            </Button>
+          </div>
         </div>
         <div className="flex w-1/3 flex-col gap-4">
           <Card>
@@ -381,16 +553,41 @@ export function CameraScreen({
           <Card>
             <p className="text-base uppercase tracking-wide text-slate-500">Current</p>
             <p className="mt-1 text-3xl font-semibold text-sky-700">
-              {formatAngle(currentAngle)}
+              {formatAngle(angleFresh ? currentAngle : null)}
             </p>
-            <p className="text-base text-slate-500">estimated</p>
+            <p className="text-base text-slate-500">
+              {angleFresh ? 'estimated' : 'updating…'}
+            </p>
           </Card>
           <Card className="min-h-[72px]">
-            {statusMessage ? (
-              <p className="text-lg text-amber-700">{statusMessage}</p>
-            ) : (
+            {freezeWarning ? (
+              <p className="text-lg text-amber-700">
+                Your camera seems to have stalled. Please check it is not covered and
+                try pausing, then resuming.
+              </p>
+            ) : guidanceMessage ? (
+              <p className="text-lg text-amber-700">{guidanceMessage}</p>
+            ) : paused ? (
+              <p className="text-lg text-amber-700">Paused</p>
+            ) : guidanceReady ? (
               <p className="text-lg text-emerald-700">Tracking</p>
+            ) : (
+              <p className="text-lg text-slate-500">Getting ready…</p>
             )}
+          </Card>
+          <Card>
+            <label className="flex min-h-[44px] items-center gap-3 text-lg text-slate-700">
+              <input
+                type="checkbox"
+                checked={voiceEnabled}
+                onChange={(e) => {
+                  setVoiceEnabled(e.target.checked);
+                  if (!e.target.checked) voice.stop();
+                }}
+                className="h-5 w-5 accent-sky-700"
+              />
+              Voice guidance
+            </label>
           </Card>
           {sequence && (
             <Card>
@@ -459,12 +656,6 @@ export function CameraScreen({
               </p>
             </Card>
           ) : null}
-          <Button
-            onClick={handleStopSession}
-            className="w-full bg-rose-600 text-white hover:bg-rose-700"
-          >
-            Stop session
-          </Button>
         </div>
       </div>
     </div>
