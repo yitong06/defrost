@@ -2,13 +2,14 @@
 //
 // Runs the REAL movementSequence service against the developer's real
 // Firebase project, inside the Vitest environment (so Vite supplies
-// import.meta.env exactly as in the app build). It is excluded from every
-// automatic test run and executes ONLY when both of these hold:
-//   1. Invoked explicitly by file path:
-//        npx.cmd vitest run src/services/__tests__/smoke.movement-sequence.manual.test.ts
-//   2. The environment opt-in flag SMOKE_FIREBASE=1 is set.
-// Without the flag the file registers a single skipped test that explains
-// how to opt in — `vitest run` stays green and touches nothing.
+// import.meta.env exactly as in the app build).
+//
+// Opt-in behaviour (ACCURATE): the ONLY gate is the environment flag
+// SMOKE_FIREBASE=1. When it is unset, `vitest run` (any invocation) skips
+// this suite via describe.skipIf and touches nothing. When it IS set, ANY
+// vitest invocation that includes this file (full runs included) will
+// execute it — so set the flag only for a deliberate manual run and clear
+// it afterwards. File-path invocation alone does NOT gate anything.
 //
 // Scope: save → load → full-content verify → replace → unapproved rejection
 // → delete, on a FRESH anonymous identity's own subtree. Existing patient
@@ -19,8 +20,10 @@
 // rules are). This suite documents that fact; deploy first or expect the
 // movementSequence write to fail with permission-denied.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { auth } from '../firebase';
-import { signInAnonymously, signOut, deleteUser, type User } from 'firebase/auth';
+import { doc, getDocFromServer } from 'firebase/firestore';
+import { auth, db } from '../firebase';
+import { signInAnonymously, signOut, deleteUser } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import {
   saveMovementSequence,
   getActiveMovementSequence,
@@ -81,6 +84,7 @@ function expectIdenticalSequences(
   expect(actual.baselineAngle).toBe(original.baselineAngle);
   expect(actual.prescribedTargetDeg).toBe(original.prescribedTargetDeg);
   expect(actual.reportedApproval.approved).toBe(original.reportedApproval.approved);
+  expect(actual.reportedApproval.note).toBe(original.reportedApproval.note);
 
   // EVERY frame and all 300×33 = 9,900 landmarks, value by value.
   expect(actual.frames.length).toBe(original.frames.length);
@@ -103,14 +107,21 @@ function expectIdenticalSequences(
   }
 }
 
-// Shared mutable test state (identity + failures), set in beforeAll.
+// Shared test state, set in beforeAll.
 let testUser: User | null = null;
-let cleanupFailed = false;
-let cleanupReport = '';
+let uid = '';
+
+/** Server-confirmed document existence on the EXACT test UID's path —
+ * unlike getActiveMovementSequence(), this distinguishes a deleted document
+ * from an invalid/corrupt stored one (both load as null). */
+async function docExistsOnServer(): Promise<boolean> {
+  const snapshot = await getDocFromServer(
+    doc(db, 'users', uid, 'movementSequence', 'current'),
+  );
+  return snapshot.exists();
+}
 
 describe.skipIf(!OPT_IN)('movementSequence cloud smoke (manual, opt-in)', () => {
-  let uid = '';
-
   beforeAll(async () => {
     // Abort hard if the resolved configuration is not the expected project.
     const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID;
@@ -122,9 +133,7 @@ describe.skipIf(!OPT_IN)('movementSequence cloud smoke (manual, opt-in)', () => 
     }
 
     // Guarantee NO existing authenticated session: sign out first, then
-    // create a fresh anonymous identity used by the service (the service's
-    // ensureSignedIn reuses auth.currentUser, so this identity is the one
-    // every save/load/delete below operates on).
+    // create a fresh anonymous identity.
     await signOut(auth);
     const cred = await signInAnonymously(auth);
     testUser = cred.user;
@@ -132,30 +141,45 @@ describe.skipIf(!OPT_IN)('movementSequence cloud smoke (manual, opt-in)', () => 
   }, 60_000);
 
   afterAll(async () => {
-    if (!testUser) return;
-    // Cleanup runs even when earlier tests fail (afterAll always runs).
-    // Document deletion is verified BEFORE the identity is deleted; a
-    // failure here is recorded and FAILS the suite (not silently swallowed),
-    // and the identity is retained so the document can be inspected.
+    if (!testUser || uid === '') return;
+    // Cleanup ALWAYS attempts document deletion, even if tests above failed.
+    const user = testUser;
+    const docPath = `users/${uid}/movementSequence/current`;
+    const manualInstructions =
+      `Delete the document at ${docPath} in the Firebase console ` +
+      `(Firestore), then delete the anonymous identity under ` +
+      `Authentication → Users.`;
     try {
-      const stillThere = await getActiveMovementSequence();
-      if (stillThere !== null) {
-        cleanupFailed = true;
- cleanupReport =
-          `Cleanup could not confirm document deletion for uid ${testUser.uid}. ` +
-          `The anonymous identity was RETAINED so you can inspect/delete ` +
-          `users/${testUser.uid}/movementSequence/current in the console, ` +
-          `then delete the identity under Authentication → Users.`;
-        return; // keep the identity for manual cleanup
+      await deleteMovementSequence();
+      // Server-confirmed absence (NOT the service's null return, which also
+      // covers corrupt documents).
+      if (await docExistsOnServer()) {
+        throw new Error(
+          `Cleanup FAILED: document still exists on the server at ` +
+          `${docPath}. Test UID: ${uid}. Manual cleanup: ${manualInstructions}`,
+        );
       }
-      await deleteUser(testUser);
+      // Identity deletion only after server-confirmed document absence.
+      await deleteUser(user);
     } catch (err) {
-      cleanupFailed = true;
-      cleanupReport = `Cleanup failed: ${err instanceof Error ? err.message : String(err)}`;
+      // Re-throw as an afterAll failure (Vitest reports it and fails the
+      // suite) with the UID, path and manual instructions embedded.
+      throw new Error(
+        `Cleanup FAILED for test UID ${uid}: ` +
+        `${err instanceof Error ? err.message : String(err)}. ` +
+        `Manual cleanup: ${manualInstructions}`,
+      );
     }
-  }, 60_000);
+  }, 120_000);
 
-  it('reports the estimated document size for the worst-case sequence', async () => {
+  it('has the fresh anonymous identity active for every storage operation', () => {
+    // The service's ensureSignedIn reuses auth.currentUser — assert the
+    // session identity IS the fresh test identity before anything persists.
+    expect(auth.currentUser?.uid).toBe(uid);
+    expect(uid).not.toBe('');
+  });
+
+  it('reports the estimated document size for the worst-case sequence', () => {
     const estimate = estimateSequenceDocBytes(makeSequence(uid, 0));
     // Reported for the operator; asserted under the 1 MiB limit.
     console.log(`[smoke] estimated doc size: ${estimate} bytes (~${Math.round(estimate / 1024)} kB)`);
@@ -178,11 +202,14 @@ describe.skipIf(!OPT_IN)('movementSequence cloud smoke (manual, opt-in)', () => 
 
   it('replaces with a genuinely different valid sequence and verifies contents', async () => {
     const first = makeSequence(uid, 0);
-    const second = makeSequence(uid, 500);
+    const second = makeSequence(uid, 501);
     // The replacement must be genuinely different, not a duplicate fixture.
+    // Verified math: exerciseId differs ('-0' vs '-501'); angleDeg shifts by
+    // 501 % 25 = 1 at every frame; frame-299 landmark x differs
+    // ((299*7)%80 = 13 vs (800*7)%80 = 0).
     expect(second.exerciseId).not.toBe(first.exerciseId);
-    expect(second.frames[299]?.landmarks[0]?.x).not.toBe(first.frames[299]?.landmarks[0]?.x);
     expect(second.frames[0]?.angleDeg).not.toBe(first.frames[0]?.angleDeg);
+    expect(second.frames[299]?.landmarks[0]?.x).not.toBe(first.frames[299]?.landmarks[0]?.x);
 
     await saveMovementSequence(second);
     const loaded = await getActiveMovementSequence();
@@ -193,7 +220,7 @@ describe.skipIf(!OPT_IN)('movementSequence cloud smoke (manual, opt-in)', () => 
   }, 120_000);
 
   it('rejects an unapproved replacement and leaves the previous reference unchanged', async () => {
-    const second = makeSequence(uid, 500);
+    const second = makeSequence(uid, 501);
     const unapproved: MovementReferenceSequence = {
       ...makeSequence(uid, 900),
       reportedApproval: { approved: false },
@@ -209,15 +236,9 @@ describe.skipIf(!OPT_IN)('movementSequence cloud smoke (manual, opt-in)', () => 
   it('deletes the active sequence and retrieval returns null', async () => {
     await deleteMovementSequence();
     expect(await getActiveMovementSequence()).toBeNull();
+    // Server-confirmed absence, not just the service's null return.
+    expect(await docExistsOnServer()).toBe(false);
   }, 120_000);
-
-  it('cleanup succeeded (document deletion verified, identity removed)', () => {
-    // Runs last; afterAll performs the work and sets the flags.
-    if (cleanupFailed) {
-      throw new Error(cleanupReport);
-    }
-    expect(cleanupFailed).toBe(false);
-  });
 });
 
 describe.skipIf(OPT_IN)('movementSequence cloud smoke — NOT ENABLED', () => {
