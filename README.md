@@ -1,11 +1,17 @@
 <div align="center">
-  <img src="public/defrost-logo.png" alt="DeFrost — Unfreeze your potential" width="520" />
-  <h1>DeFrost</h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="public/defrost-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="public/defrost-logo.png">
+    <img src="public/defrost-logo.png" alt="DeFrost — Unfreeze your potential" width="520" />
+  </picture>
+
   <p><em>Follow your own progress, at your own pace.</em></p>
+
   <img src="https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB" alt="React" />
   <img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" alt="TypeScript" />
   <img src="https://img.shields.io/badge/MediaPipe-0097A7" alt="MediaPipe" />
   <img src="https://img.shields.io/badge/Firebase-FFCA28?logo=firebase&logoColor=black" alt="Firebase" />
+
   <p><strong>ILMUcode: Jom Bina Hackathon 2026 · Team HackaHee</strong></p>
 </div>
 
