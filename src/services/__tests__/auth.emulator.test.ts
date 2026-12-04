@@ -202,7 +202,6 @@ describe.skipIf(!OPT_IN)('account auth emulator suite (manual, opt-in)', () => {
   let dbClient2: import('firebase/firestore').Firestore;
   let authClient2: import('firebase/auth').Auth;
 
-  const createdDocPaths: string[] = [];
 
   beforeAll(async () => {
     // 1) Fail-safely confirm BOTH emulators BEFORE importing any Firebase
@@ -323,18 +322,14 @@ describe.skipIf(!OPT_IN)('account auth emulator suite (manual, opt-in)', () => {
     serverTimestamp = fsMod.serverTimestamp;
   }, 30_000);
 
-  afterAll(async () => {
-    // Best-effort cleanup of synthetic documents (emulator-only).
-    for (const path of createdDocPaths) {
-      const parts = path.split('/'); // users/{uid}/{coll}/{docId}
-      const [a, b, c, d] = parts;
-      if (a === undefined || b === undefined || c === undefined || d === undefined) continue;
-      try {
-        await deleteDoc(doc(db, a, b, c, d));
-      } catch {
-        // already gone
-      }
-    }
+  afterAll(() => {
+    // No teardown deletes needed: each test removes its own documents while
+    // the record OWNER is still authenticated (see the cleanup step inside
+    // each test). Teardown-time deletion would run after the tests' explicit
+    // sign-outs, which the security rules correctly deny — so this hook does
+    // nothing, and any documents belonging to identities that failed
+    // mid-test remain only in the EMULATOR's ephemeral data (the demo-defrost
+    // namespace is wiped when the emulators restart).
   });
 
   function diaryEntry(painBefore: number) {
@@ -352,7 +347,6 @@ describe.skipIf(!OPT_IN)('account auth emulator suite (manual, opt-in)', () => {
     const guest = await ensureSignedIn();
     const uid = guest.uid;
     await setDoc(doc(db, 'users', uid, 'painDiary', 'link-test'), diaryEntry(3));
-    createdDocPaths.push(`users/${uid}/painDiary/link-test`);
 
     // 2) Upgrade — uid preserved.
     const email = `smoke-guest-${Date.now()}@example.com`;
@@ -384,9 +378,10 @@ describe.skipIf(!OPT_IN)('account auth emulator suite (manual, opt-in)', () => {
     // 6) STRICT isolation — another authenticated UID CANNOT read or write
     //    the patient's records (the real security rules enforce this; no
     //    permissive fallback is tolerated).
+    const attackerEmail = `attacker-${Date.now()}@example.com`;
     const attackerCred = await authMod.createUserWithEmailAndPassword(
       authClient2,
-      `attacker-${Date.now()}@example.com`,
+      attackerEmail,
       'attacker-pass',
     );
     const attackerUid = attackerCred.user.uid;
@@ -397,14 +392,21 @@ describe.skipIf(!OPT_IN)('account auth emulator suite (manual, opt-in)', () => {
     ).rejects.toThrow();
     const attackerSelfDoc = doc(dbClient2, 'users', attackerUid, 'painDiary', 'self');
     await setDoc(attackerSelfDoc, diaryEntry(1)); // own subtree: allowed
-    createdDocPaths.push(`users/${attackerUid}/painDiary/self`);
     await expect(getDoc(attackerSelfDoc)).resolves.toBeTruthy();
 
     // 7) UNAUTHENTICATED access is denied.
     await authMod.signOut(authClient2);
     await expect(getDoc(victimDoc)).rejects.toThrow();
 
-    // Cleanup.
+    // Cleanup — each record is deleted by its AUTHENTICATED owner:
+    // client2 signed out in step 7, so re-sign-in to the attacker account
+    // (the owner of users/{attackerUid}/...) before deleting its document.
+    // The primary client (db) still holds the patient's session from step 4.
+    await authMod.signInWithEmailAndPassword(
+      authClient2,
+      attackerEmail,
+      'attacker-pass',
+    );
     await deleteDoc(doc(db, 'users', uid, 'painDiary', 'link-test'));
     await deleteDoc(doc(dbClient2, 'users', attackerUid, 'painDiary', 'self'));
   }, 120_000);
