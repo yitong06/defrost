@@ -110,7 +110,7 @@ function AppShell() {
   // actions — Sign in and Continue as guest (integration doc).
   if (account === null) {
     return (
-      <PageLayout route={route} onNavigate={navigate}>
+      <PageLayout route={route} onNavigate={navigate} account={account}>
         <h1 className="text-4xl font-bold text-slate-800">Welcome back</h1>
         <p className="mt-3 text-xl text-slate-600">
           Sign in to your account, or continue as a guest.
@@ -123,7 +123,7 @@ function AppShell() {
   }
 
   return (
-    <PageLayout route={route} onNavigate={navigate}>
+    <PageLayout route={route} onNavigate={navigate} account={account}>
       {route === 'home' && <Home onNavigate={navigate} />}
       {route === 'start-session' && (
         <PainCheckIn
