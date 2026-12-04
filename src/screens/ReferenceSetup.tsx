@@ -74,6 +74,23 @@ function seekTo(video: HTMLVideoElement, time: number): Promise<void> {
   });
 }
 
+/** Reject with `label` if the promise does not settle within `ms`. */
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(label)), ms);
+    promise.then(
+      (v) => {
+        window.clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        window.clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
 /**
  * Sample one frame at the video's current position. Returns null when no
  * usable pose is found (person not visible, angle not computable).
@@ -267,13 +284,28 @@ export function ReferenceSetup({
       const pose = poseRef.current;
       await pose.init();
 
+      // Load and FULLY BUFFER the video before any seeking. Phone/screen-
+      // recorder MP4s are often "non-faststart" (the index sits at the file
+      // end); seeking a blob URL before the whole file is buffered stalls —
+      // the first seek never completes and the analysis hangs. Waiting for
+      // 'canplaythrough' guarantees every seek resolves with decodable data.
       if (!video.src) {
-        await new Promise<void>((resolve) => {
-          const onReady = () => resolve();
-          video.addEventListener('loadeddata', onReady, { once: true });
-          video.load();
-        });
+        video.src = uploadedUrl;
+        video.load();
       }
+      await new Promise<void>((resolve, reject) => {
+        const onReady = () => resolve();
+        const onError = () =>
+          reject(new Error('video-decode-failed'));
+        video.addEventListener('canplaythrough', onReady, { once: true });
+        video.addEventListener('error', onError, { once: true });
+        // Safety net: some browsers fire canplaythrough lazily for
+        // fully-buffered blob URLs; a 20s timeout with a readyState check
+        // keeps the flow moving either way.
+        window.setTimeout(() => {
+          if (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) resolve();
+        }, 20000);
+      });
 
       const fileError = await checkVideoFile();
       if (fileError) {
@@ -283,12 +315,25 @@ export function ReferenceSetup({
       }
       const duration = video.duration;
 
+      // Seekability probe: if the very first seek never completes, the
+      // recording's index is unusable in this browser — say so clearly
+      // instead of hanging on "Analysing…" forever.
+      try {
+        await withTimeout(seekTo(video, 0), 10000, 'first-seek');
+      } catch {
+        setFailureMessage(
+          'This recording could not be read on this device. Please ask your physiotherapist for a standard MP4 recording, or record again.',
+        );
+        setStep('setup');
+        return;
+      }
+
       // Phase 1 — quick pre-check: sample the first few seconds. If the
       // person is never visible there, fail fast with a specific message
       // instead of processing the whole video.
       let precheckSeen = 0;
       for (let t = 0; t < Math.min(PRECHECK_SECONDS, duration); t += SAMPLE_INTERVAL_S) {
-        await seekTo(video, t);
+        await withTimeout(seekTo(video, t), 10000, 'precheck-seek');
         if (sampleCurrentFrame(pose, video, side) !== null) precheckSeen++;
         setAnalysisProgress((t / Math.min(PRECHECK_SECONDS, duration)) * 100);
       }
@@ -304,7 +349,13 @@ export function ReferenceSetup({
       setAnalysisStage('full');
       const samples: SampledFrame[] = [];
       for (let t = 0; t < duration; t += SAMPLE_INTERVAL_S) {
-        await seekTo(video, t);
+        // A single stalled seek is skipped rather than failing the whole
+        // analysis; consecutive stalls are caught by the sample floor below.
+        try {
+          await withTimeout(seekTo(video, t), 10000, 'sample-seek');
+        } catch {
+          continue;
+        }
         const frame = sampleCurrentFrame(pose, video, side);
         if (frame) samples.push(frame);
         setAnalysisProgress(Math.min(100, (t / duration) * 100));
