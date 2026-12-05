@@ -7,7 +7,8 @@ export type RouteName =
   | 'coming-soon'
   | 'pause'
   | 'camera'
-  | 'set-reference';
+  | 'set-reference'
+  | 'post-session';
 
 export const NAV_ITEMS: { route: RouteName; label: string }[] = [
   { route: 'home', label: 'Home' },
