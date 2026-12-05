@@ -36,6 +36,10 @@ export const VOICE_EVENT_PROMPTS: Record<VoiceEventId, string> = {
   'session-start': 'Your session has started. Follow the green guide.',
   'session-end': 'Your session is saved. Well done.',
   'pain-stop': 'Your session is saved. Please stop for today.',
+  'session-pause': 'Session paused. Take your time.',
+  'session-resume': 'Session resumed. Follow your guide.',
+  'angle-target': 'Great reach. You hit your target.',
+  'camera-frozen': 'Your camera seems to have stopped. Please check it.',
   'pause-guide': 'Guide paused.',
   'resume-guide': 'Guide resumed.',
 };
@@ -44,19 +48,31 @@ export type VoiceEventId =
   | 'session-start'
   | 'session-end'
   | 'pain-stop'
+  | 'session-pause'
+  | 'session-resume'
+  | 'angle-target'
+  | 'camera-frozen'
   | 'pause-guide'
   | 'resume-guide';
 
 /**
  * Pure scheduler: decides whether a guidance change should be spoken.
- * The same id must not repeat within the cooldown; different ids reset
- * the clock only if the cooldown has elapsed (urgent changes queue for
- * the next eligible slot, they are not dropped).
+ *
+ * Announcements are STRICTLY change-driven: a guidance state speaks ONCE
+ * when it becomes the stabilised state, and can only be heard again after
+ * the patient has left that state and returned to it. A continuous
+ * "ready" session therefore says "You are ready" exactly once instead of
+ * repeating every few seconds.
+ *
+ * The cooldown additionally guards against flicker: when the state
+ * changes rapidly (e.g. tracking drops and recovers), announcements are
+ * suppressed until the cooldown has elapsed, so the voice never chatters.
  */
 export class VoicePromptScheduler {
   private readonly cooldownMs: number;
   private lastSpokenAt = Number.NEGATIVE_INFINITY;
-  private lastId: PositioningGuidanceId | null = null;
+  /** The state currently considered "announced". */
+  private currentId: PositioningGuidanceId | null = null;
 
   constructor(cooldownMs = VOICE_COOLDOWN_MS) {
     this.cooldownMs = Math.max(0, cooldownMs);
@@ -67,15 +83,16 @@ export class VoicePromptScheduler {
     id: PositioningGuidanceId,
     nowMs: number,
   ): PositioningGuidanceId | null {
-    const sinceLast = nowMs - this.lastSpokenAt;
-    if (id === this.lastId && sinceLast < this.cooldownMs) return null;
-    if (sinceLast < this.cooldownMs && id !== this.lastId) {
-      // Cooldown also guards against rapid different-id chatter
-      // (flicker between two problem states).
-      return null;
-    }
+    // Same state as already announced: stay silent, however long it holds.
+    if (id === this.currentId) return null;
+
+    // New state: respect the cooldown so unstable flicker cannot chatter —
+    // a genuinely new state that arrives during the cooldown is silently
+    // skipped (the patient sees the on-screen message regardless).
+    if (nowMs - this.lastSpokenAt < this.cooldownMs) return null;
+
     this.lastSpokenAt = nowMs;
-    this.lastId = id;
+    this.currentId = id;
     return id;
   }
 
@@ -86,7 +103,7 @@ export class VoicePromptScheduler {
 
   reset(): void {
     this.lastSpokenAt = Number.NEGATIVE_INFINITY;
-    this.lastId = null;
+    this.currentId = null;
   }
 }
 

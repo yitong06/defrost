@@ -11,32 +11,37 @@ describe('VoicePromptScheduler', () => {
     expect(scheduler.next('move-back', 1000)).toBe('move-back');
   });
 
-  it('suppresses the same id repeated within the cooldown', () => {
+  it('never repeats the SAME state, however long it holds', () => {
     const scheduler = new VoicePromptScheduler(4000);
-    scheduler.next('move-back', 1000);
-    expect(scheduler.next('move-back', 2000)).toBeNull();
-    expect(scheduler.next('move-back', 4000)).toBeNull();
+    scheduler.next('ready', 1000);
+    // Continuous "ready" tracking must not re-announce after the cooldown.
+    expect(scheduler.next('ready', 2000)).toBeNull();
+    expect(scheduler.next('ready', 6000)).toBeNull();
+    expect(scheduler.next('ready', 60000)).toBeNull();
   });
 
-  it('suppresses a DIFFERENT id while the cooldown is running (anti-chatter)', () => {
+  it('re-announces only after leaving the state and returning', () => {
+    const scheduler = new VoicePromptScheduler(4000);
+    scheduler.next('ready', 1000); // announced
+    expect(scheduler.next('move-back', 6000)).toBe('move-back'); // left
+    expect(scheduler.next('ready', 15000)).toBe('ready'); // returned, spoke again
+  });
+
+  it('suppresses a new id while the cooldown is running (anti-chatter)', () => {
     const scheduler = new VoicePromptScheduler(4000);
     scheduler.next('move-back', 1000);
     expect(scheduler.next('face-camera', 2000)).toBeNull();
+    // Still silent inside the cooldown even after another change…
+    expect(scheduler.next('ready', 3000)).toBeNull();
+    // …but the NEXT state after the cooldown speaks.
+    expect(scheduler.next('face-camera', 6000)).toBe('face-camera');
   });
 
-  it('speaks again once the cooldown has elapsed', () => {
+  it('reset clears the announced state', () => {
     const scheduler = new VoicePromptScheduler(4000);
-    scheduler.next('move-back', 1000);
-    expect(scheduler.next('move-back', 1000 + 4000)).toBe('move-back');
-    expect(scheduler.next('face-camera', 1000 + 4000 + 1)).toBeNull();
-    expect(scheduler.next('face-camera', 1000 + 8000 + 1)).toBe('face-camera');
-  });
-
-  it('reset clears the spoken history', () => {
-    const scheduler = new VoicePromptScheduler(4000);
-    scheduler.next('move-back', 1000);
+    scheduler.next('ready', 1000);
     scheduler.reset();
-    expect(scheduler.next('move-back', 1500)).toBe('move-back');
+    expect(scheduler.next('ready', 1500)).toBe('ready');
   });
 
   it('every guidance id and event id has a prompt', () => {

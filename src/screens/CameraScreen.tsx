@@ -109,6 +109,8 @@ export function CameraScreen({
   const [freezeWarning, setFreezeWarning] = useState(false);
 
   const voice = useVoiceGuide(voiceEnabled);
+  // One-shot flags for per-session events: target reached.
+  const targetSpokenRef = useRef(false);
 
   const handleObservation = useCallback(
     (observation: MovementObservation, landmarks: Landmark[] | null) => {
@@ -134,6 +136,21 @@ export function CameraScreen({
         setGuidanceReady(guidance.isReady);
         voice.speakGuidance(guidance.id);
       }
+      // Target reached: spoken ONCE per session, on the first valid
+      // measurement that meets the prescribed target.
+      const angle = observation.angle?.valueDeg;
+      const target = observation.targetAtSession;
+      if (
+        angle !== null &&
+        angle !== undefined &&
+        Number.isFinite(angle) &&
+        target > 0 &&
+        angle >= target &&
+        !targetSpokenRef.current
+      ) {
+        targetSpokenRef.current = true;
+        voice.speakEvent('angle-target');
+      }
       setFreezeWarning(false);
     },
     // voice is a stable object per mount; speakGuidance closes over the
@@ -144,20 +161,32 @@ export function CameraScreen({
 
   // Camera-freeze watchdog: if the loop stops delivering observations for
   // a while (camera delivery stall), tell the patient instead of letting
-  // a stale angle read as current.
+  // a stale angle read as current. The voice announcement fires only on
+  // the TRANSITION into frozen (freezeSpokenRef), not while frozen.
+  const freezeSpokenRef = useRef(false);
   useEffect(() => {
     const timer = window.setInterval(() => {
-      if (paused || loading) return;
+      if (paused || loading) {
+        freezeSpokenRef.current = false;
+        return;
+      }
       const last = observationRef.current;
       if (!last) return;
       const age = performance.now() - last.timestamp;
-      setFreezeWarning(age > 2000);
+      const frozen = age > 2000;
+      setFreezeWarning(frozen);
+      if (frozen && !freezeSpokenRef.current) {
+        freezeSpokenRef.current = true;
+        voice.speakEvent('camera-frozen');
+      }
+      if (!frozen) freezeSpokenRef.current = false;
       setAngleFresh(
         isMeasurementFresh(last.angle ?? null, performance.now()),
       );
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [paused, loading]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paused, loading, voice]);
 
   useEffect(() => {
     let cancelled = false;
@@ -417,9 +446,11 @@ export function CameraScreen({
     if (paused) {
       movement.resume();
       setPaused(false);
+      voice.speakEvent('session-resume');
     } else {
       movement.pause();
       setPaused(true);
+      voice.speakEvent('session-pause');
     }
   }
 
