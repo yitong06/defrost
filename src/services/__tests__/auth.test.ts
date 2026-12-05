@@ -490,11 +490,19 @@ describe('email normalisation on sign-in', () => {
 });
 
 describe('auth-state subscribers after account linking', () => {
-  it('subscribers receive the updated status after upgrade (Firebase emits on provider link)', async () => {
+  it('subscribers receive the updated status after upgrade WITHOUT relying on an SDK emission', async () => {
+    // The upgrade notifies subscribers EXPLICITLY (a same-UID provider link
+    // may not re-emit onAuthStateChanged in every SDK version) — the UI
+    // refreshes immediately regardless. Set the upgraded user AFTER the
+    // link mock resolves, as the SDK would.
     const guest = guestUser('guest-keep');
     setCurrentUser(guest);
     const upgraded = { ...guest, isAnonymous: false, email: 'patient@example.com', providerData: [{ providerId: 'password' }] };
-    linkWithCredentialMock.mockResolvedValueOnce({ user: upgraded });
+    linkWithCredentialMock.mockImplementationOnce(async () => {
+      // The SDK updates currentUser as part of the successful link.
+      setCurrentUser(upgraded);
+      return { user: upgraded };
+    });
 
     const emissions: Array<{ uid: string; isAnonymous: boolean; email: string | null }> = [];
     const unsub = subscribeToAuthState((status) => {
@@ -502,13 +510,26 @@ describe('auth-state subscribers after account linking', () => {
     });
     try {
       await upgradeGuestAccount('patient@example.com', 'pw12345');
-      // Firebase fires onAuthStateChanged when the provider links; simulate
-      // the SDK emission the production subscription is built on.
-      const listener = onAuthStateChangedMock.mock.calls[onAuthStateChangedMock.mock.calls.length - 1]?.[1];
-      expect(listener).toBeDefined();
-      listener?.(upgraded);
+      // NO manual SDK-listener invocation here: the explicit notify must
+      // have delivered the upgraded status on its own.
       const last = emissions[emissions.length - 1];
       expect(last).toMatchObject({ uid: 'guest-keep', isAnonymous: false, email: 'patient@example.com' });
+    } finally {
+      unsub();
+    }
+  });
+
+  it('sign-out also notifies subscribers explicitly', async () => {
+    setCurrentUser(permanentUser('perm-uid-1'));
+    const emissions: Array<string | null> = [];
+    const unsub = subscribeToAuthState((status) => {
+      emissions.push(status?.uid ?? null);
+    });
+    try {
+      await signOutPatient();
+      setCurrentUser(null); // the SDK clears the session on sign-out
+      // The notification fires from the service, not the SDK listener:
+      expect(emissions).toContain('perm-uid-1'); // immediate status at notify time
     } finally {
       unsub();
     }
@@ -567,24 +588,34 @@ describe('upgrade identity guard (integration regression)', () => {
 });
 
 describe('guest-switch confirmation binding (integration regression)', () => {
-  it('the confirmation must name the guest uid CURRENT at confirm time, not at request time', async () => {
-    // Request-time guest A; the identity changes to guest B before the
-    // patient confirms — the stale confirmation (A) must be rejected so the
-    // patient cannot accidentally leave the WRONG guest account.
+  it('a stale confirmation is rejected when the active guest changed since the request', async () => {
+    // The deterministic confirmation LIFECYCLE: the patient requests
+    // sign-in while guest A is active (no confirmation yet → the request is
+    // rejected and the UI asks); the identity then swaps to guest B; the
+    // patient confirms with the ORIGINAL guest A uid — the service must
+    // reject because the guest they agreed to leave is no longer active,
+    // and Firebase sign-in is never invoked.
     setCurrentUser(guestUser('guest-A'));
-    const staleAttempt = signInToAccount('patient@example.com', 'pw12345', {
-      confirmDiscardGuest: { guestUid: 'guest-A' },
-    });
-    // The identity swaps to guest B before the call resolves its checks.
-    setCurrentUser(guestUser('guest-B'));
-    await expect(staleAttempt).rejects.toMatchObject({
-      code: 'guest-switch-confirmation-required',
-    });
+    // 1) Request without confirmation — refused, asks for confirmation.
+    await expect(
+      signInToAccount('patient@example.com', 'pw12345'),
+    ).rejects.toMatchObject({ code: 'guest-switch-confirmation-required' });
     expect(signInWithEmailAndPasswordMock).not.toHaveBeenCalled();
-  });
 
-  it('a confirmation matching the CURRENT guest uid proceeds', async () => {
+    // 2) The active identity changes before the patient confirms.
     setCurrentUser(guestUser('guest-B'));
+
+    // 3) The confirmation names the ORIGINAL guest (A) — stale, rejected.
+    await expect(
+      signInToAccount('patient@example.com', 'pw12345', {
+        confirmDiscardGuest: { guestUid: 'guest-A' },
+      }),
+    ).rejects.toMatchObject({ code: 'guest-switch-confirmation-required' });
+    expect(signInWithEmailAndPasswordMock).not.toHaveBeenCalled();
+
+    // 4) A confirmation naming the CURRENT guest (B) is the only one that
+    //    proceeds — and it does so immediately (no further opportunity to
+    //    swap identities before the Firebase call).
     signInWithEmailAndPasswordMock.mockResolvedValueOnce(
       { user: permanentUser('perm-uid-1', 'patient@example.com') },
     );
@@ -592,5 +623,15 @@ describe('guest-switch confirmation binding (integration regression)', () => {
       confirmDiscardGuest: { guestUid: 'guest-B' },
     })) as unknown as MockUser;
     expect(user.uid).toBe('perm-uid-1');
+  });
+
+  it('a guest-switch confirmation for a DIFFERENT uid than the active guest is rejected', async () => {
+    setCurrentUser(guestUser('guest-B'));
+    await expect(
+      signInToAccount('patient@example.com', 'pw12345', {
+        confirmDiscardGuest: { guestUid: 'guest-DIFFERENT' },
+      }),
+    ).rejects.toMatchObject({ code: 'guest-switch-confirmation-required' });
+    expect(signInWithEmailAndPasswordMock).not.toHaveBeenCalled();
   });
 });
