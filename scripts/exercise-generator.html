@@ -30,21 +30,32 @@
     const log = (msg) => { document.getElementById('log').textContent += msg + '\n'; };
     const fileInput = document.getElementById('file');
     const go = document.getElementById('go');
+    // Two sources: a picked file, or ?src=/path served by the dev server
+    // (handy for automating generation right after placing the clip).
+    const srcParam = new URLSearchParams(location.search).get('src');
     let file = null;
+    let sourceUrl = null;
 
     fileInput.addEventListener('change', () => {
       file = fileInput.files[0] ?? null;
-      go.disabled = !file;
+      sourceUrl = file ? URL.createObjectURL(file) : null;
+      go.disabled = !sourceUrl;
       document.getElementById('log').textContent = file ? `Loaded ${file.name} (${(file.size / 1e6).toFixed(1)} MB)` : 'Waiting for a file…';
     });
+
+    if (srcParam) {
+      sourceUrl = srcParam;
+      go.disabled = false;
+      document.getElementById('log').textContent = `Source from ?src: ${srcParam}`;
+    }
 
     go.addEventListener('click', () => void generate());
 
     async function generate() {
-      if (!file) return;
+      if (!sourceUrl) return;
       const exerciseId = document.getElementById('exerciseId').value.trim();
       const shoulderSide = document.getElementById('side').value;
-      const url = URL.createObjectURL(file);
+      const url = sourceUrl;
       const video = document.createElement('video');
       video.src = url;
       video.muted = true;
@@ -97,7 +108,9 @@
         recordedAt: Date.now(),
         videoWidth: video.videoWidth,
         videoHeight: video.videoHeight,
-        durationMs: Math.round(video.duration * 1000),
+        // Must match the LAST frame's elapsedMs within the player's 50 ms
+        // tolerance — video.duration runs past the final sample point.
+        durationMs: frames[frames.length - 1].elapsedMs,
         frames,
         maxAngleDeg: maxAngle,
         baselineAngle: frames[0].angleDeg,
