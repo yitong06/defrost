@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, LogOut, Mail, User } from 'lucide-react';
 import { Button } from './Button';
-import type { AccountStatus } from '../services/auth';
+import { getAccountStatus, type AccountStatus } from '../services/auth';
 import { useAuthActions } from '../hooks/useAuthActions';
 
 /**
@@ -17,10 +17,13 @@ import { useAuthActions } from '../hooks/useAuthActions';
  */
 interface AccountMenuProps {
   status: AccountStatus | null;
+  /** True while the initial auth state is still restoring: no account
+   * operations are offered yet (the identity is unknown, not signed out). */
+  loading?: boolean;
   disabled?: boolean;
 }
 
-export function AccountMenu({ status, disabled = false }: AccountMenuProps) {
+export function AccountMenu({ status, loading = false, disabled = false }: AccountMenuProps) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -46,6 +49,23 @@ export function AccountMenu({ status, disabled = false }: AccountMenuProps) {
     };
   }, [dropdownOpen]);
 
+  if (loading) {
+    // Initial auth restoration still in flight: the identity is UNKNOWN.
+    // Offering sign-in/register here would let a stale flow create a new
+    // account and silently replace a live guest identity — so render a
+    // neutral placeholder until restoration settles.
+    return (
+      <div className="flex shrink-0 items-center">
+        <span
+          aria-label="Checking account status"
+          className="flex min-h-[44px] items-center rounded-full bg-slate-100 px-4 text-base text-slate-400"
+        >
+          …
+        </span>
+      </div>
+    );
+  }
+
   if (status === null) {
     // Signed out: same guest-entry affordance (sign-in modal / resume guest).
     return (
@@ -69,6 +89,13 @@ export function AccountMenu({ status, disabled = false }: AccountMenuProps) {
       </div>
     );
   }
+
+  // The rendered `status` can lag the live SDK identity by a render; before
+  // offering the uid-preserving upgrade, verify a REAL anonymous account is
+  // signed in RIGHT NOW (requirement: only offer "Keep my progress" when a
+  // real anonymous account exists).
+  const liveStatus = getAccountStatus();
+  const liveAnonymous = liveStatus?.isAnonymous === true;
 
   if (status.isAnonymous) {
     return (
@@ -97,10 +124,18 @@ export function AccountMenu({ status, disabled = false }: AccountMenuProps) {
         </button>
         {dropdownOpen && (
           <GuestDropdown
-            onUpgrade={() => {
-              setDropdownOpen(false);
-              setModalOpen(true);
-            }}
+            onUpgrade={
+              liveAnonymous
+                ? () => {
+                    setDropdownOpen(false);
+                    setModalOpen(true);
+                  }
+                : () => {
+                    // No live guest: the identity changed under us. Close
+                    // the menu; the header re-renders from the subscription.
+                    setDropdownOpen(false);
+                  }
+            }
           />
         )}
         {modalOpen && (
@@ -110,7 +145,7 @@ export function AccountMenu({ status, disabled = false }: AccountMenuProps) {
               actions.clearError();
             }}
             actions={actions}
-            guest
+            guest={liveAnonymous}
           />
         )}
       </div>

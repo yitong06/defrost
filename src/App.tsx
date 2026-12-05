@@ -18,7 +18,7 @@ import type { SessionSummaryEntry } from './types/ui';
 
 function AppShell() {
   const dataApi = useDataApi();
-  const account = useAccountStatus();
+  const { loading: accountLoading, status: account } = useAccountStatus();
   const [route, setRoute] = useState<RouteName>('home');
   const [reference, setReference] = useState<ReferencePoseRecord | null>(null);
   // In-memory blob URL of the uploaded reference video: it cannot survive a
@@ -34,21 +34,23 @@ function AppShell() {
   // on a uid change, clear all cached patient-specific UI state and
   // re-fetch for the new identity — otherwise the UI can display (or
   // save!) another identity's information.
-  const uidRef = useRef(account?.uid);
+  const uidRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
+    if (accountLoading) return; // identity still restoring: not a change
     const previousUid = uidRef.current;
-    if (previousUid !== undefined && account && previousUid !== account.uid) {
+    if (previousUid !== undefined && account?.uid !== previousUid) {
       setReference(null);
       setSequence(null);
       setReferenceVideoUrl(null);
       setLastSession(null);
     }
-    uidRef.current = account?.uid;
-  }, [account]);
+    uidRef.current = account?.uid ?? null;
+  }, [account, accountLoading]);
 
   // Auth-dependent data load (re-runs once the identity settles after a
   // refresh: waitForAuthRestoration happens inside useAccountStatus).
   useEffect(() => {
+    if (accountLoading) return; // identity still restoring: wait
     if (account === null) return; // signed out: keep screens clear
     let cancelled = false;
     void dataApi.getActiveReference().then((saved) => {
@@ -64,7 +66,7 @@ function AppShell() {
     return () => {
       cancelled = true;
     };
-  }, [dataApi, account?.uid]);
+  }, [dataApi, accountLoading, account?.uid]);
 
   function navigate(next: RouteName) {
     if (next === 'my-progress') {
@@ -118,6 +120,7 @@ function AppShell() {
       route={route}
       onNavigate={navigate}
       account={account}
+      accountLoading={accountLoading}
       accountDisabled={accountDisabled}
     >
       {route === 'home' && <Home onNavigate={navigate} />}

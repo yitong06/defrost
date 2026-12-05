@@ -8,6 +8,7 @@ import {
   signInToAccount,
   signOutPatient,
   upgradeGuestAccount,
+  waitForAuthRestoration,
 } from '../services/auth';
 
 /**
@@ -57,26 +58,29 @@ export function useAuthActions(): AuthActions {
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<boolean> => {
+      // Returns TRUE only when the patient is actually signed in at the
+      // end. The guest-progress-loss path is NOT a success: nobody signed
+      // in, and the modal must stay open pending the confirmation.
+      let confirmationPending = false;
       try {
         await run(async () => {
-          const current = getAccountStatus();
           try {
             await signInToAccount(email.trim(), password);
           } catch (err) {
             if (
               err instanceof AuthError &&
-              err.code === 'guest-switch-confirmation-required' &&
-              current?.isAnonymous
+              err.code === 'guest-switch-confirmation-required'
             ) {
               // Ask now; the confirmation must be tied to the CURRENT
               // guest uid at the moment the patient confirms.
               setConfirmDiscardGuest(true);
+              confirmationPending = true;
               return;
             }
             throw err;
           }
         });
-        return true;
+        return !confirmationPending;
       } catch {
         return false;
       }
@@ -86,6 +90,8 @@ export function useAuthActions(): AuthActions {
 
   const confirmSignInDiscardingGuest = useCallback(
     async (email: string, password: string): Promise<boolean> => {
+      // Returns TRUE only when the sign-in actually happened.
+      let signedIn = false;
       try {
         await run(async () => {
           const current = getAccountStatus();
@@ -94,12 +100,17 @@ export function useAuthActions(): AuthActions {
             setConfirmDiscardGuest(false);
             return;
           }
+          // The confirmation is captured from the CURRENT guest uid at
+          // confirm time — the identity the patient actually agreed to
+          // leave. A stale uid from an earlier guest is rejected by the
+          // service.
           await signInToAccount(email.trim(), password, {
             confirmDiscardGuest: { guestUid: current.uid },
           });
           setConfirmDiscardGuest(false);
+          signedIn = true;
         });
-        return true;
+        return signedIn;
       } catch {
         return false;
       }
@@ -109,6 +120,8 @@ export function useAuthActions(): AuthActions {
 
   const register = useCallback(
     async (email: string, password: string): Promise<boolean> => {
+      // Returns TRUE only when an account was actually created.
+      let created = false;
       try {
         await run(async () => {
           const current = getAccountStatus();
@@ -119,8 +132,9 @@ export function useAuthActions(): AuthActions {
             return;
           }
           await registerAccount(email.trim(), password);
+          created = true;
         });
-        return true;
+        return created;
       } catch {
         return false;
       }
@@ -131,7 +145,14 @@ export function useAuthActions(): AuthActions {
   const upgradeGuest = useCallback(
     async (email: string, password: string): Promise<boolean> => {
       try {
-        await run(() => upgradeGuestAccount(email.trim(), password));
+        // Never attempt an upgrade while the initial auth state is still
+        // restoring: the guest identity the patient SAW may not be in
+        // auth.currentUser yet, and a check now would either fail with
+        // guest-session-required or act on a different identity.
+        await run(async () => {
+          await waitForAuthRestoration();
+          await upgradeGuestAccount(email.trim(), password);
+        });
         return true;
       } catch {
         return false;

@@ -45,9 +45,16 @@ patient-friendly — you can display it directly. `code` is for routing.
 
 ## Authentication states
 
-| State | `getAccountStatus()` | How the patient got here |
+`useAccountStatus()` (v2) returns `{ loading, status }` — check `loading`
+FIRST: while initial auth restoration is in flight the identity is UNKNOWN
+and the header renders a neutral placeholder offering NO account operations
+(offering sign-in/register during loading is what could silently replace a
+live guest identity with a brand-new permanent account).
+
+| State | `loading` | `getAccountStatus()` | How the patient got here |
 |---|---|---|
-| Guest (onboarding) | `{ uid, method: 'anonymous', isAnonymous: true, email: null }` | Opened the app; auto-created |
+| Loading | `true` | (unknown) | Page load before restoration |
+| Guest (onboarding) | `false` | `{ uid, method: 'anonymous', isAnonymous: true, email: null }` | Opened the app; auto-created |
 | Guest restored | same shape, SAME uid | Returning in the same browser |
 | Upgraded | `{ uid, method: 'password', isAnonymous: false, email }` | Guest ran the upgrade flow — **uid unchanged, all records kept** |
 | Signed-in permanent | same shape | Login, or returning browser session |

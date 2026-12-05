@@ -514,3 +514,83 @@ describe('auth-state subscribers after account linking', () => {
     }
   });
 });
+
+describe('upgrade identity guard (integration regression)', () => {
+  it('upgrade is refused when the current identity is a PERMANENT user, not a guest', async () => {
+    // The preview bug class: the header showed "Guest" from a stale render
+    // while the live SDK identity had already changed to a permanent user —
+    // the upgrade must refuse rather than act on the wrong identity.
+    setCurrentUser(permanentUser('perm-uid-1'));
+    await expect(upgradeGuestAccount('x@example.com', 'pw12345')).rejects
+      .toMatchObject({ code: 'guest-session-required' });
+    expect(linkWithCredentialMock).not.toHaveBeenCalled();
+  });
+
+  it('upgrade is refused when nobody is signed in (identity still restoring)', async () => {
+    setCurrentUser(null);
+    await expect(upgradeGuestAccount('x@example.com', 'pw12345')).rejects
+      .toMatchObject({ code: 'guest-session-required' });
+    expect(linkWithCredentialMock).not.toHaveBeenCalled();
+  });
+
+  it('upgrade succeeds only for a live anonymous identity, preserving the uid', async () => {
+    const guest = guestUser('guest-live');
+    setCurrentUser(guest);
+    const upgraded = { ...guest, isAnonymous: false, email: 'patient@example.com', providerData: [{ providerId: 'password' }] };
+    linkWithCredentialMock.mockResolvedValueOnce({ user: upgraded });
+    const user = (await upgradeGuestAccount('patient@example.com', 'pw12345')) as unknown as MockUser;
+    expect(user.uid).toBe('guest-live');
+    expect(user.isAnonymous).toBe(false);
+  });
+
+  it('a failed upgrade leaves the guest identity untouched (no replacement)', async () => {
+    const guest = guestUser('guest-keep-2');
+    setCurrentUser(guest);
+    linkWithCredentialMock.mockRejectedValueOnce(
+      Object.assign(new Error('in use'), { code: 'auth/email-already-in-use' }),
+    );
+    await expect(upgradeGuestAccount('taken@example.com', 'pw12345')).rejects
+      .toMatchObject({ code: 'email-already-in-use' });
+    expect(currentPatientId()).toBe('guest-keep-2');
+    expect(getAccountStatus()?.isAnonymous).toBe(true);
+  });
+
+  it('failed registration does not sign anyone in or change the current identity', async () => {
+    setCurrentUser(null);
+    createUserWithEmailAndPasswordMock.mockRejectedValueOnce(
+      Object.assign(new Error('in use'), { code: 'auth/email-already-in-use' }),
+    );
+    await expect(registerAccount('taken@example.com', 'pw12345')).rejects
+      .toMatchObject({ code: 'email-already-in-use' });
+    expect(currentPatientId()).toBeNull();
+  });
+});
+
+describe('guest-switch confirmation binding (integration regression)', () => {
+  it('the confirmation must name the guest uid CURRENT at confirm time, not at request time', async () => {
+    // Request-time guest A; the identity changes to guest B before the
+    // patient confirms — the stale confirmation (A) must be rejected so the
+    // patient cannot accidentally leave the WRONG guest account.
+    setCurrentUser(guestUser('guest-A'));
+    const staleAttempt = signInToAccount('patient@example.com', 'pw12345', {
+      confirmDiscardGuest: { guestUid: 'guest-A' },
+    });
+    // The identity swaps to guest B before the call resolves its checks.
+    setCurrentUser(guestUser('guest-B'));
+    await expect(staleAttempt).rejects.toMatchObject({
+      code: 'guest-switch-confirmation-required',
+    });
+    expect(signInWithEmailAndPasswordMock).not.toHaveBeenCalled();
+  });
+
+  it('a confirmation matching the CURRENT guest uid proceeds', async () => {
+    setCurrentUser(guestUser('guest-B'));
+    signInWithEmailAndPasswordMock.mockResolvedValueOnce(
+      { user: permanentUser('perm-uid-1', 'patient@example.com') },
+    );
+    const user = (await signInToAccount('patient@example.com', 'pw12345', {
+      confirmDiscardGuest: { guestUid: 'guest-B' },
+    })) as unknown as MockUser;
+    expect(user.uid).toBe('perm-uid-1');
+  });
+});

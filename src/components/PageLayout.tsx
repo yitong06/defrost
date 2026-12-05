@@ -8,6 +8,8 @@ interface PageLayoutProps {
   onNavigate: (route: RouteName) => void;
   /** Live auth status for the header account area. */
   account: AccountStatus | null;
+  /** True while initial auth restoration is still in flight. */
+  accountLoading?: boolean;
   /** Block account switching (camera / reference recording screens). */
   accountDisabled?: boolean;
   children: ReactNode;
@@ -23,6 +25,7 @@ export function PageLayout({
   route,
   onNavigate,
   account,
+  accountLoading = false,
   accountDisabled = false,
   children,
 }: PageLayoutProps) {
@@ -63,7 +66,7 @@ export function PageLayout({
               );
             })}
           </nav>
-          <AccountMenu status={account} disabled={accountDisabled} />
+          <AccountMenu status={account} loading={accountLoading} disabled={accountDisabled} />
         </div>
       </header>
       <main className="flex-1 px-6 py-10">
