@@ -107,7 +107,11 @@ function AppShell() {
 
   // Signed out (explicit logout): the app stays usable; the header's
   // account area offers Sign in and Continue as guest (integration doc).
-  const accountDisabled = route === 'camera' || route === 'set-reference';
+  // Account switching is blocked only while a LIVE session runs (camera);
+  // the reference screen's video upload is local analysis, not an auth or
+  // data write, and blocking sign-in there strands a signed-out patient
+  // (ensureSignedIn refuses to auto-create a guest after sign-out).
+  const accountDisabled = route === 'camera';
 
   return (
     <PageLayout

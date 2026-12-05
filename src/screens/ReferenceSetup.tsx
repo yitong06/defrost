@@ -21,7 +21,7 @@ import { Card } from '../components/Card';
 import { drawSkeleton } from '../movement/skeletonRenderer';
 import { useDataApi } from '../DataApiContext';
 import { saveMovementSequence, deleteMovementSequence } from '../services/movementSequence';
-import { ensureSignedIn } from '../services/auth';
+import { AuthError, ensureSignedIn } from '../services/auth';
 
 interface ReferenceSetupProps {
   reference: ReferencePoseRecord | null;
@@ -443,9 +443,14 @@ export function ReferenceSetup({
         approved: null,
       });
       setStep('review');
-    } catch {
+    } catch (err) {
+      // Signed-out patients get the real reason: ensureSignedIn() never
+      // auto-creates a guest after an intentional sign-out, and a generic
+      // "video" message would point them at the wrong thing.
       setFailureMessage(
-        'Something went wrong while reading the video. Please try uploading it again.',
+        err instanceof AuthError && err.code === 'signed-out'
+          ? 'You are signed out. Use "Sign in" in the top-right corner, or continue as a guest, then analyse the video again.'
+          : 'Something went wrong while reading the video. Please try uploading it again.',
       );
       setStep('setup');
     }
