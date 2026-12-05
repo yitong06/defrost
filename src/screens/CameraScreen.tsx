@@ -494,17 +494,18 @@ export function CameraScreen({
 
   return (
     <div>
-      <h1 className="text-4xl font-bold text-slate-800">Your session</h1>
-      <div className="mt-8 flex items-start gap-6">
-        <div className="w-2/3">
-          <div className="flex items-start gap-4">
+      <h1 className="text-3xl font-bold text-slate-800 sm:text-4xl">Your session</h1>
+      <div className="mt-4 flex flex-col gap-6 sm:mt-8 lg:flex-row lg:items-start">
+        <div className="w-full lg:w-2/3">
+          <div className="flex flex-col items-start gap-4 sm:flex-row">
             {/* Small standard exercise demonstration: complements (never
-                replaces) the personalised ghost — interview-driven. */}
-            <div className="hidden shrink-0 lg:block">
+                replaces) the personalised ghost — interview-driven. On
+                phones it stacks above the camera at full width. */}
+            <div className="w-full shrink-0 sm:w-[240px]">
               <DemoVideoPlayer src={demoSrc} />
             </div>
             <div
-              className="relative w-full overflow-hidden rounded-2xl bg-slate-900 shadow-sm ring-1 ring-slate-200"
+              className="relative w-full flex-1 overflow-hidden rounded-2xl bg-slate-900 shadow-sm ring-1 ring-slate-200"
               style={aspectRatio ? { aspectRatio: String(aspectRatio) } : undefined}
             >
               <video
@@ -552,25 +553,25 @@ export function CameraScreen({
           <div className="mt-4 flex flex-wrap gap-3">
             <Button
               onClick={handleTogglePause}
-              className="flex-1 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+              className="min-w-[140px] flex-1 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
             >
               {paused ? 'Resume session' : 'Pause session'}
             </Button>
             <Button
               onClick={handleStopSession}
-              className="flex-1 bg-rose-600 text-white hover:bg-rose-700"
+              className="min-w-[140px] flex-1 bg-rose-600 text-white hover:bg-rose-700"
             >
               Stop session
             </Button>
             <Button
               onClick={handlePainStop}
-              className="flex-1 bg-amber-500 text-white hover:bg-amber-600"
+              className="min-w-[140px] flex-1 bg-amber-500 text-white hover:bg-amber-600"
             >
               Pain — stop now
             </Button>
           </div>
         </div>
-        <div className="flex w-1/3 flex-col gap-4">
+        <div className="flex w-full flex-col gap-4 lg:w-1/3">
           <Card>
             <p className="text-base uppercase tracking-wide text-slate-500">Baseline</p>
             <p className="mt-1 text-3xl font-semibold text-slate-800">{baselineLabel}</p>

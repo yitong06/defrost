@@ -85,7 +85,7 @@ export function PainCheckIn({ onBack, onStopCondition, onContinue }: PainCheckIn
           </Button>
         </div>
       </Card>
-      <div className="mt-8 flex gap-4">
+      <div className="mt-8 flex flex-col gap-4 sm:flex-row">
         <Button
           onClick={onBack}
           className="bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"

@@ -47,7 +47,9 @@ export function AccountMenu({ status, disabled = false }: AccountMenuProps) {
   }, [dropdownOpen]);
 
   if (status === null) {
-    // Signed out: same guest-entry affordance (sign-in modal / resume guest).
+    // Signed out: the doc-mandated two actions — Sign in and Continue as
+    // guest (a FRESH guest identity; the previous guest's records are not
+    // recoverable from here).
     return (
       <div ref={rootRef} className="flex shrink-0 items-center gap-2">
         <Button
@@ -56,6 +58,13 @@ export function AccountMenu({ status, disabled = false }: AccountMenuProps) {
           className="rounded-full bg-sky-700 px-5 py-2 text-base text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-40"
         >
           Sign in
+        </Button>
+        <Button
+          onClick={() => void actions.resumeGuest()}
+          disabled={actions.busy || disabled}
+          className="hidden rounded-full bg-white px-4 py-2 text-base text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 md:inline-flex"
+        >
+          Continue as guest
         </Button>
         {modalOpen && (
           <SignInModal
@@ -222,12 +231,18 @@ function SignInModal({
   const [reset, setReset] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // Guest modal default is the uid-preserving upgrade ("Keep my progress"),
+  // but a RETURNING patient (existing account, fresh guest session on this
+  // device) must be able to reach the plain sign-in form without signing
+  // out first — signing out is exactly the step they fear.
+  const [signInInstead, setSignInInstead] = useState(false);
 
-  const mode: 'sign-in' | 'upgrade' = guest && signup ? 'upgrade' : guest ? 'upgrade' : 'sign-in';
+  const mode: 'sign-in' | 'upgrade' =
+    guest && !signInInstead ? 'upgrade' : 'sign-in';
 
   async function handleSubmit(): Promise<void> {
     if (actions.busy) return;
-    if (guest) {
+    if (mode === 'upgrade') {
       // From a guest session the primary action is the uid-preserving
       // upgrade ("Keep my progress"); signing in over a guest triggers the
       // progress-loss confirmation through the auth service.
@@ -391,6 +406,24 @@ function SignInModal({
                   Forgot password?
                 </button>
               </div>
+            )}
+            {mode === 'upgrade' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSignInInstead(true);
+                  actions.clearError();
+                }}
+                className="min-h-[44px] rounded-lg px-2 py-1 text-base text-sky-700 hover:bg-sky-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+              >
+                I already have an account — sign in instead
+              </button>
+            )}
+            {mode === 'upgrade' && (
+              <p className="text-sm text-slate-500">
+                Signing in to another account will leave this guest's progress behind —
+                upgrading keeps it.
+              </p>
             )}
             <Button
               type="button"
