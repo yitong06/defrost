@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>DeFrost — standard exercise landmark generator</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 3rem auto; padding: 0 1rem; }
+    button, input { font-size: 1rem; padding: .5rem 1rem; margin: .5rem .25rem .5rem 0; }
+    #log { white-space: pre-wrap; background: #f1f5f9; padding: 1rem; border-radius: .5rem; min-height: 3rem; }
+  </style>
+</head>
+<body>
+  <h1>Standard exercise landmark generator</h1>
+  <p>
+    Loads a sample-exercise clip, samples it with the project pose engine every
+    100 ms (seek-based, like ReferenceSetup), and downloads a
+    <code>MovementReferenceSequence</code> JSON. Save the download as
+    <code>public/exercises/&lt;exerciseId&gt;-landmarks.json</code> and the clip as
+    <code>public/exercises/&lt;exerciseId&gt;.mp4</code>.
+  </p>
+  <label>exerciseId: <input id="exerciseId" value="pendulum-swing" /></label>
+  <label>shoulderSide:
+    <select id="side"><option value="right">right</option><option value="left">left</option></select>
+  </label>
+  <input type="file" id="file" accept="video/*" />
+  <button id="go" disabled>Generate landmarks JSON</button>
+  <div id="log">Waiting for a file…</div>
+
+  <script type="module">
+    const log = (msg) => { document.getElementById('log').textContent += msg + '\n'; };
+    const fileInput = document.getElementById('file');
+    const go = document.getElementById('go');
+    let file = null;
+
+    fileInput.addEventListener('change', () => {
+      file = fileInput.files[0] ?? null;
+      go.disabled = !file;
+      document.getElementById('log').textContent = file ? `Loaded ${file.name} (${(file.size / 1e6).toFixed(1)} MB)` : 'Waiting for a file…';
+    });
+
+    go.addEventListener('click', () => void generate());
+
+    async function generate() {
+      if (!file) return;
+      const exerciseId = document.getElementById('exerciseId').value.trim();
+      const shoulderSide = document.getElementById('side').value;
+      const url = URL.createObjectURL(file);
+      const video = document.createElement('video');
+      video.src = url;
+      video.muted = true;
+      video.playsInline = true;
+      video.load();
+      await new Promise((res, rej) => {
+        video.addEventListener('canplaythrough', res, { once: true });
+        video.addEventListener('error', () => rej(new Error('video decode failed')), { once: true });
+      });
+      log(`Video ready: ${video.videoWidth}x${video.videoHeight}, ${video.duration.toFixed(2)} s`);
+
+      const { PoseDetectionEngine } = await import('/src/movement/poseDetection.ts');
+      const { extractLandmarkTriple, computeShoulderAngle } = await import('/src/movement/shoulderAngle.ts');
+      const pose = new PoseDetectionEngine();
+      await pose.init();
+      log('Pose engine ready.');
+
+      const frames = [];
+      let maxAngle = 0;
+      const SAMPLE_INTERVAL_S = 0.1;
+      for (let t = 0; t < video.duration; t += SAMPLE_INTERVAL_S) {
+        await seek(video, t);
+        const result = pose.detect(video, video.currentTime);
+        const landmarks = result?.landmarks?.[0];
+        if (!landmarks || landmarks.length === 0) continue;
+        const triple = extractLandmarkTriple(landmarks, shoulderSide);
+        if (!triple) continue;
+        const angle = computeShoulderAngle(triple, video.videoWidth, video.videoHeight);
+        if (angle === null) continue;
+        maxAngle = Math.max(maxAngle, angle);
+        frames.push({
+          elapsedMs: Math.round(t * 1000),
+          landmarks: landmarks,
+          angleDeg: angle,
+        });
+        if (frames.length % 20 === 0) log(`Sampled ${frames.length} frames (${t.toFixed(1)} s)…`);
+      }
+      log(`Done: ${frames.length} frames, max angle ${maxAngle.toFixed(1)}°`);
+
+      if (frames.length < 20) {
+        log('FAILED: fewer than 20 frames — the person is not visible enough. Fix the clip and retry.');
+        return;
+      }
+
+      const sequence = {
+        version: 1,
+        patientId: 'standard',
+        exerciseId,
+        shoulderSide,
+        recordedAt: Date.now(),
+        videoWidth: video.videoWidth,
+        videoHeight: video.videoHeight,
+        durationMs: Math.round(video.duration * 1000),
+        frames,
+        maxAngleDeg: maxAngle,
+        baselineAngle: frames[0].angleDeg,
+        prescribedTargetDeg: 0,
+        reportedApproval: { approved: true, note: 'Standard exercise shipped with the app.' },
+      };
+
+      const blob = new Blob([JSON.stringify(sequence, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${exerciseId}-landmarks.json`;
+      a.click();
+      log(`Downloaded ${exerciseId}-landmarks.json — move it into public/exercises/.`);
+    }
+
+    function seek(video, t) {
+      return new Promise((res, rej) => {
+        const onSeeked = () => { cleanup(); res(); };
+        const onError = () => { cleanup(); rej(new Error('seek failed')); };
+        const cleanup = () => {
+          video.removeEventListener('seeked', onSeeked);
+          video.removeEventListener('error', onError);
+        };
+        video.addEventListener('seeked', onSeeked, { once: true });
+        video.addEventListener('error', onError, { once: true });
+        video.currentTime = Math.min(t, Math.max(0, video.duration - 0.01));
+      });
+    }
+  </script>
+</body>
+</html>

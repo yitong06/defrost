@@ -485,10 +485,21 @@ export function CameraScreen({
     comparison.baselineAngleDeg === null
       ? 'Not set yet'
       : formatAngle(comparison.baselineAngleDeg);
+  // Provenance: the target is HUMAN-ENTERED from professional instruction
+  // — 0/null means no physio-given target and is never invented here.
   const targetLabel =
-    comparison.prescribedTargetDeg === null
-      ? 'Not set yet'
+    comparison.prescribedTargetDeg === null || comparison.prescribedTargetDeg <= 0
+      ? 'Not set'
       : formatAngle(comparison.prescribedTargetDeg);
+  const targetSubLabel =
+    comparison.prescribedTargetDeg === null || comparison.prescribedTargetDeg <= 0
+      ? 'your physio will advise'
+      : 'from your physio';
+  const baselineSubLabel = reference
+    ? reference.baselineAngle > 0
+      ? 'at your setup'
+      : 'measured at your first session'
+    : 'not available';
 
   const demoSrc = demoVideoUrl ?? DEFAULT_DEMO_VIDEO;
 
@@ -575,12 +586,12 @@ export function CameraScreen({
           <Card>
             <p className="text-base uppercase tracking-wide text-slate-500">Baseline</p>
             <p className="mt-1 text-3xl font-semibold text-slate-800">{baselineLabel}</p>
-            <p className="text-base text-slate-500">estimated</p>
+            <p className="text-base text-slate-500">{baselineSubLabel}</p>
           </Card>
           <Card>
             <p className="text-base uppercase tracking-wide text-slate-500">Target</p>
             <p className="mt-1 text-3xl font-semibold text-slate-800">{targetLabel}</p>
-            <p className="text-base text-slate-500">estimated</p>
+            <p className="text-base text-slate-500">{targetSubLabel}</p>
           </Card>
           <Card>
             <p className="text-base uppercase tracking-wide text-slate-500">Current</p>
