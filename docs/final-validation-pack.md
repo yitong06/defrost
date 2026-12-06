@@ -160,34 +160,3 @@ evidence collection.**
 | E6 | Genuine patient feedback | Notes/interview with the intended patient after ≥1 real session | To collect — never fabricated |
 | E7 | Timestamped multi-day usage | Firestore session records over ≥2–3 days (verify via My Progress / console) | To collect |
 | E8 | Screenshots (with consent) | Home, session with ghost, My Progress, Passport | To collect |
-
-## Real User proof — official organiser guidance (Discord, 6 Dec 2026)
-
-The organisers have clarified the Real User proof requirements:
-
-- **Demo video**: 2 minutes max, showing the Build working.
-- **Real User proof** — EITHER option works:
-  1. **Include it in the demo video**: show the Real User actually using the
-     product ("a great way to show real-world use!"), OR
-  2. **Share it separately**: link a short screen recording, screenshots,
-     or a statement from them in the Project Description.
-- "Make it clear it's a real person using your actual product. Nothing
-  more is needed."
-- **Top 10 / finals**: the Real User does NOT need to attend; finalist
-  teams present live themselves.
-
-**⚠️ Consent warning (organisers'):** get the Real User's agreement
-BEFORE recording or screenshotting them, and do not show personal data
-they haven't agreed to share.
-
-**Strategic implication:** the strongest option is #1 — a 2-minute demo
-video that shows the patient actually using the product covers BOTH the
-demo criterion (10%) and the Real User proof (part of 30%) in one
-recording. Plan the video around one real session. The consent
-conversation with the patient must happen BEFORE any recording.
-
-Presentation framing (honest): engine quality + safety design (E1),
-measured reliability (E2), preliminary accuracy with limitations (E3),
-the signature animated-ghost demo (E4), real usage (E5–E7). Repetition
-counting and alignment feedback are presented as validated-engine
-capabilities not yet patient-facing — say exactly that.
