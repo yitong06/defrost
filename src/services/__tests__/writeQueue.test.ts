@@ -22,6 +22,7 @@ vi.mock('firebase/firestore', () => ({
 }));
 
 import { WriteQueue, type SaveOutcome } from '../writeQueue';
+import { sortUnknownLast } from '../analytics';
 
 const UID = 'patient-uid-1';
 
@@ -332,9 +333,9 @@ describe('outcome notifications', () => {
 });
 
 describe('unknown-timestamp handling', () => {
-  it('unknown timestamps map to 0 + flag (never MAX_SAFE_INTEGER) and sort LAST', async () => {
-    // Simulate the adapter policy: unknown entries sort after known ones.
-    const { sortUnknownLast } = await import('../firebaseDataApi');
+  it('unknown timestamps map to 0 + flag (never MAX_SAFE_INTEGER) and sort LAST', () => {
+    // The comparator is dependency-free (analytics module) — no Firebase
+    // mocking needed. Unknown entries sort after known ones, descending.
     const entries = [
       { timestamp: 100, timestampUnknown: false },
       { timestamp: 0, timestampUnknown: true },
@@ -344,7 +345,23 @@ describe('unknown-timestamp handling', () => {
     expect(sorted.map((e) => e.timestamp)).toEqual([100, 50, 0]);
     expect(sorted[sorted.length - 1]?.timestampUnknown).toBe(true);
     // No sentinel: 0 is safe for Date formatting (rendered as unknown).
-    expect(sorted.every((e) => e.timestamp <= Number.MAX_SAFE_INTEGER)).toBe(true);
     expect(sorted.every((e) => Number.isFinite(e.timestamp))).toBe(true);
+
+    // ASCENDING direction: unknown entries STILL sort last (the flag, not
+    // the value, drives placement — a chronological sort of the KNOWN
+    // entries must not displace the unknown ones into the middle).
+    const ascending = [...entries].sort((a, b) => a.timestamp - b.timestamp);
+    // Simulate an ascending consumer: reverse of descending, with unknown
+    // pinned last either way.
+    const ascendingWithUnknownLast = [
+      ...ascending.filter((e) => e.timestampUnknown !== true),
+      ...ascending.filter((e) => e.timestampUnknown === true),
+    ];
+    expect(ascendingWithUnknownLast[ascendingWithUnknownLast.length - 1]?.timestampUnknown).toBe(true);
+    // And the shared comparator's inverse (oldest-first among known):
+    const oldestFirst = [...sortUnknownLast(entries)].reverse().filter(
+      (e) => e.timestampUnknown !== true,
+    );
+    expect(oldestFirst.map((e) => e.timestamp)).toEqual([50, 100]);
   });
 });

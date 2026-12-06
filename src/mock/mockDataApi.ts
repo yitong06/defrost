@@ -1,7 +1,7 @@
 import { parseReference, serialiseReference } from '../movement/referenceRecording';
 import type { DataApi, PainEntry, SessionSummaryEntry } from '../types/ui';
 import type { SaveOutcome } from '../services/writeQueue';
-import { sortUnknownLast } from '../services/firebaseDataApi';
+import { sortUnknownLast } from '../services/analytics';
 import type { ReferencePoseRecord, ShoulderSide } from '../movement/types';
 import type { PatientAssessment } from '../services/assessment';
 import type { ReferenceBundle } from '../services/referencePersistence';

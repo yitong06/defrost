@@ -51,6 +51,53 @@ const SERVER_TIMESTAMP_SENTINEL = serverTimestamp();
 /** Server-generated fields excluded from ambiguous-commit comparison. */
 const SERVER_FIELDS = new Set(['serverTimestamp']);
 
+function storedComparableOf(stored: Record<string, unknown>): Record<string, unknown> {
+  return payloadWithoutServerFields(stored);
+}
+
+/**
+ * Structural deep equality for ambiguous-commit comparison:
+ * - object keys are order-independent; nested objects/arrays compared
+ *   recursively (an equal activities map is NOT a conflict);
+ * - Firestore Timestamps normalise to millis and compare with numbers;
+ * - undefined and absent are equivalent; conflicts remain exact failures.
+ */
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || a === undefined || b === undefined) {
+    return a === b; // null/undefined only equal to themselves
+  }
+  const aMillis = timestampMillis(a);
+  const bMillis = timestampMillis(b);
+  if (aMillis !== undefined && bMillis !== undefined) {
+    return aMillis === bMillis;
+  }
+  if (typeof a !== typeof b) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    return a.every((item, i) => deepEqual(item, b[i]));
+  }
+  if (typeof a === 'object' && typeof b === 'object') {
+    const aObj = a as Record<string, unknown>;
+    const bObj = b as Record<string, unknown>;
+    const aKeys = Object.keys(aObj).filter((k) => aObj[k] !== undefined);
+    const bKeys = Object.keys(bObj).filter((k) => bObj[k] !== undefined);
+    if (aKeys.length !== bKeys.length) return false;
+    return aKeys.every((k) => k in bObj && deepEqual(aObj[k], bObj[k]));
+  }
+  return false;
+}
+
+/** Firestore-Timestamp-like millis, or undefined when not timestamp-like. */
+function timestampMillis(v: unknown): number | undefined {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (v !== null && typeof v === 'object' && 'toMillis' in (v as object)) {
+    const ms = (v as { toMillis?: () => number }).toMillis?.();
+    return typeof ms === 'number' && Number.isFinite(ms) ? ms : undefined;
+  }
+  return undefined;
+}
+
 function isTransientFirestoreCode(code: string | undefined): boolean {
   return (
     code === 'unavailable' ||
@@ -235,17 +282,7 @@ export class WriteQueue {
       const original = payloadWithoutServerFields(
         entry.payload as unknown as Record<string, unknown>,
       );
-      const storedComparable = payloadWithoutServerFields(stored);
-      const identical =
-        Object.keys(original).length === Object.keys(storedComparable).length &&
-        Object.entries(original).every(([key, value]) =>
-          storedComparable[key] === value ||
-          // Timestamps compare by millis (Firestore Timestamp vs number).
-          (value !== null && typeof value === 'object' && 'toMillis' in (value as object)
-            ? (storedComparable[key] as { toMillis(): number }).toMillis?.() ===
-              (value as { toMillis(): number }).toMillis?.()
-            : false),
-        );
+      const identical = deepEqual(original, storedComparableOf(stored));
       if (identical) {
         return { status: 'saved', recordId: entry.recordId };
       }

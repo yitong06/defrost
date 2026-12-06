@@ -54,6 +54,24 @@ function dayOf(ms: number): string {
 }
 
 /**
+ * Sorts newest-first with UNKNOWN-timestamp entries LAST regardless of
+ * chronological direction (unknown entries carry timestamp 0 + the
+ * timestampUnknown flag — the sentinel never reaches date formatting).
+ * Shared by the Firebase and mock adapters; dependency-free and unit-tested
+ * directly.
+ */
+export function sortUnknownLast<T extends { timestamp: number; timestampUnknown?: boolean }>(
+  entries: T[],
+): T[] {
+  return [...entries].sort((a, b) => {
+    const aUnknown = a.timestampUnknown === true;
+    const bUnknown = b.timestampUnknown === true;
+    if (aUnknown !== bUnknown) return aUnknown ? 1 : -1;
+    return b.timestamp - a.timestamp;
+  });
+}
+
+/**
  * The timestamp policy used everywhere patient history is ordered
  * (docs/backend-reliability.md):
  * - EVENT time (the record's own reliable original timestamp) is the

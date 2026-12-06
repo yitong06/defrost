@@ -14,7 +14,7 @@ import { db } from './firebase';
 import { ensureSignedIn, subscribeToAuthState, currentPatientId } from './auth';
 import { WriteQueue, type SaveOutcome } from './writeQueue';
 import { newDiaryRecordId } from './records';
-import { resolveEventTime } from './analytics';
+import { resolveEventTime, sortUnknownLast } from './analytics';
 import {
   getPainDiaryHistory,
   saveReferencePose,
@@ -51,23 +51,6 @@ function wireQueueIdentityLifecycle(): void {
     if (status === null) {
       writeQueue.purgeAll();
     }
-  });
-}
-
-/**
- * Sorts newest-first with UNKNOWN-timestamp entries LAST regardless of
- * chronological direction (they carry timestamp 0 + timestampUnknown).
- * Shared by the Firebase and mock adapters so the sentinel can never leak
- * into date formatting or reorder real entries.
- */
-export function sortUnknownLast<T extends { timestamp: number; timestampUnknown?: boolean }>(
-  entries: T[],
-): T[] {
-  return [...entries].sort((a, b) => {
-    const aUnknown = a.timestampUnknown === true;
-    const bUnknown = b.timestampUnknown === true;
-    if (aUnknown !== bUnknown) return aUnknown ? 1 : -1;
-    return b.timestamp - a.timestamp;
   });
 }
 
