@@ -10,17 +10,15 @@
 // records service, so no screen changes were needed.
 import type { DataApi, PainEntry, SessionSummaryEntry } from '../types/ui';
 import { deleteDoc, doc } from 'firebase/firestore';
-import { db, auth } from './firebase';
+import { db } from './firebase';
 import { ensureSignedIn, subscribeToAuthState, currentPatientId } from './auth';
 import { WriteQueue, type SaveOutcome } from './writeQueue';
 import { newDiaryRecordId } from './records';
 import { resolveEventTime } from './analytics';
 import {
-  savePainDiaryEntry,
   getPainDiaryHistory,
   saveReferencePose,
   getActiveReference as getActiveReferenceRecord,
-  saveSessionSummary as saveSessionSummaryRecord,
   getSessionHistory,
 } from './records';
 import {
@@ -53,6 +51,23 @@ function wireQueueIdentityLifecycle(): void {
     if (status === null) {
       writeQueue.purgeAll();
     }
+  });
+}
+
+/**
+ * Sorts newest-first with UNKNOWN-timestamp entries LAST regardless of
+ * chronological direction (they carry timestamp 0 + timestampUnknown).
+ * Shared by the Firebase and mock adapters so the sentinel can never leak
+ * into date formatting or reorder real entries.
+ */
+export function sortUnknownLast<T extends { timestamp: number; timestampUnknown?: boolean }>(
+  entries: T[],
+): T[] {
+  return [...entries].sort((a, b) => {
+    const aUnknown = a.timestampUnknown === true;
+    const bUnknown = b.timestampUnknown === true;
+    if (aUnknown !== bUnknown) return aUnknown ? 1 : -1;
+    return b.timestamp - a.timestamp;
   });
 }
 
@@ -104,8 +119,10 @@ export function createFirebaseDataApi(): DataApi {
             serverTimestamp: e.serverTimestamp,
           });
           return {
-            // Unknown (0) sorts LAST and the screen can show "unknown time".
-            timestamp: resolved.ms === null ? Number.MAX_SAFE_INTEGER : resolved.ms,
+            // Unknown: timestamp 0 + the explicit flag. The sentinel NEVER
+            // reaches date formatting (screens render "time unknown" and
+            // sort unknown-last via the flag, both directions handled).
+            timestamp: resolved.ms ?? 0,
             timestampUnknown: resolved.ms === null,
             painBefore: e.painBefore,
             painAfter: e.painAfter,
@@ -114,6 +131,7 @@ export function createFirebaseDataApi(): DataApi {
             activities: e.activities,
           };
         });
+      return sortUnknownLast(mapped);
     },
 
     async saveReferencePose(reference) {
@@ -177,7 +195,7 @@ export function createFirebaseDataApi(): DataApi {
     async listSessionSummaries(): Promise<SessionSummaryEntry[]> {
       await ensureSignedIn();
       const history = await getSessionHistory();
-      return history.map((s) => {
+      return sortUnknownLast(history.map((s) => {
         // EVENT time = the session's original start; server ack is the
         // legacy fallback; unknown is explicit, never "now".
         const resolved = resolveEventTime({
@@ -186,7 +204,7 @@ export function createFirebaseDataApi(): DataApi {
         });
         return {
         sessionId: s.sessionId,
-        timestamp: resolved.ms === null ? Number.MAX_SAFE_INTEGER : resolved.ms,
+        timestamp: resolved.ms ?? 0,
         timestampUnknown: resolved.ms === null,
         shoulderSide: s.shoulderSide,
         maxMeasuredAngleDeg: s.maxMeasuredAngleDeg,
@@ -203,7 +221,7 @@ export function createFirebaseDataApi(): DataApi {
         assessedBaselineDeg: (s as { assessedBaselineDeg?: number | null }).assessedBaselineDeg,
         assessedTargetDeg: (s as { assessedTargetDeg?: number | null }).assessedTargetDeg,
         };
-      });
+      }));
     },
 
     async getAssessment(exerciseId, shoulderSide) {

@@ -28,10 +28,22 @@ else setSaveState('failed'); // outcome.reason is patient-friendly — show it
 ```
 
 Recommended states: **saving → pending ("Retrying…") → saved / failed**.
-A `pending` outcome resolves automatically (bounded retries with backoff);
-the banner should clear when a later `listSessionSummaries()` shows the
-record. Do not claim end-to-end recovery until the screens consume these
-outcomes — the backend never reports a failed write as saved.
+A `pending` outcome resolves automatically (bounded retries with backoff) —
+and the FINAL outcome is delivered through the queue's subscription, not
+just the one-time return value:
+
+```ts
+import { createFirebaseDataApi } from '../services/firebaseDataApi';
+// Exposed via the adapter module — subscribe once, update the banner:
+// (integration hook for Abigail; see writeQueue.subscribeToOutcomes)
+```
+
+`subscribeToOutcomes(listener)` fires with every write's terminal
+`SaveOutcome` (saved/failed), including ones whose `enqueue()` already
+returned `pending`. Notifications for a PREVIOUS identity are never
+delivered after logout or account switching. Do not claim end-to-end
+recovery until the screens consume these outcomes — the backend never
+reports a failed write as saved.
 
 ### Failure model (what the patient should be told)
 
@@ -91,6 +103,11 @@ resolveEventTime({ startedAt?, clientTimestamp?, serverTimestamp }): {
   now" (the old `Date.now()` fallback is gone).
 - Legacy documents (no `clientTimestamp`) keep working via their server
   timestamps.
+- **Unknown timestamps** map to `timestamp: 0` + `timestampUnknown: true` —
+  never a `MAX_SAFE_INTEGER` sentinel — and both adapters sort unknown
+  entries LAST via the shared `sortUnknownLast` comparator (direction
+  independent). Screens should render `timestampUnknown` entries as "time
+  unknown" instead of formatting `timestamp`.
 
 ## 4. Firestore rules
 

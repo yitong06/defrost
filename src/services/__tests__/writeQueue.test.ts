@@ -1,7 +1,7 @@
 // Member 3 (Yonghee) — unit tests for the bounded in-memory write queue.
 // Firestore is mocked; transient/permanent/ambiguous failure paths, identity
 // binding and duplicate-submission prevention are all exercised.
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const {
   setDocMock,
@@ -55,22 +55,6 @@ function diaryPayload(clientTimestamp = 1_000): Record<string, unknown> {
     activities: {},
     stopConditionReported: false,
     clientTimestamp,
-  };
-}
-
-function sessionPayload(): Record<string, unknown> {
-  return {
-    sessionId: 'session-1',
-    shoulderSide: 'right',
-    maxMeasuredAngleDeg: 80,
-    baselineAngle: 70,
-    prescribedTargetDeg: 0,
-    pauseCount: 0,
-    wasStoppedEarly: false,
-    startedAt: 1_000,
-    endedAt: 61_000,
-    durationSec: 60,
-    validFrameRatio: 0.9,
   };
 }
 
@@ -295,5 +279,72 @@ describe('identity binding', () => {
 
     queue.purgeAll();
     expect(queue.pendingFor(UID)).toHaveLength(0);
+  });
+});
+
+describe('outcome notifications', () => {
+  it('a pending write that saves on retry notifies subscribers with the FINAL outcome', async () => {
+    const outcomes: SaveOutcome[] = [];
+    queue.subscribeToOutcomes((o) => outcomes.push(o));
+
+    const original = setDocMock.getMockImplementation();
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    }).mockImplementation(original as never);
+
+    const first = await enqueueDiary();
+    expect(first.status).toBe('pending');
+    expect(outcomes).toHaveLength(0); // nothing terminal yet
+
+    await vi.advanceTimersByTimeAsync(600);
+    // The retry SAVED — subscribers heard the final outcome.
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]?.status).toBe('saved');
+  });
+
+  it('a stale-identity write resolving AFTER logout is NOT notified to the new session', async () => {
+    const outcomes: SaveOutcome[] = [];
+    queue.subscribeToOutcomes((o) => outcomes.push(o));
+
+    // An in-flight write for the old identity that resolves after logout.
+    let resolveWrite: () => void = () => {};
+    setDocMock.mockReset().mockImplementation(
+      () => new Promise<void>((resolve) => { resolveWrite = resolve; }),
+    );
+    const pending = enqueueDiary('diary-stale');
+
+    // Logout (purge) happens while the write is in flight.
+    currentUid = null;
+    queue.purgeAll();
+
+    // The SDK write now resolves successfully — for the PREVIOUS identity.
+    resolveWrite();
+    const outcome = await pending;
+    // No notification reached the (new) session's listener; the outcome is
+    // a silent identity failure, never a public 'saved'.
+    expect(outcomes).toHaveLength(0);
+    expect(outcome.status).toBe('failed');
+    if (outcome.status === 'failed') {
+      expect(outcome.reason).toMatch(/sign-in changed/i);
+    }
+    currentUid = UID;
+  });
+});
+
+describe('unknown-timestamp handling', () => {
+  it('unknown timestamps map to 0 + flag (never MAX_SAFE_INTEGER) and sort LAST', async () => {
+    // Simulate the adapter policy: unknown entries sort after known ones.
+    const { sortUnknownLast } = await import('../firebaseDataApi');
+    const entries = [
+      { timestamp: 100, timestampUnknown: false },
+      { timestamp: 0, timestampUnknown: true },
+      { timestamp: 50, timestampUnknown: false },
+    ];
+    const sorted = sortUnknownLast(entries);
+    expect(sorted.map((e) => e.timestamp)).toEqual([100, 50, 0]);
+    expect(sorted[sorted.length - 1]?.timestampUnknown).toBe(true);
+    // No sentinel: 0 is safe for Date formatting (rendered as unknown).
+    expect(sorted.every((e) => e.timestamp <= Number.MAX_SAFE_INTEGER)).toBe(true);
+    expect(sorted.every((e) => Number.isFinite(e.timestamp))).toBe(true);
   });
 });

@@ -87,18 +87,42 @@ export class WriteQueue {
   private readonly inflight = new Set<string>(); // SDK-accepted, unresolved
   private flushing = false;
   private readonly deps: WriteQueueDeps;
+  // Outcome listeners: the enqueue() return value is ONE-TIME — a write
+  // that resolves as 'pending' later transitions to saved/failed in a
+  // background retry, and the frontend must hear the FINAL outcome.
+  private readonly listeners = new Set<(outcome: SaveOutcome) => void>();
 
   constructor(deps: WriteQueueDeps) {
     this.deps = deps;
   }
 
+  /**
+   * Subscribe to every write's FINAL outcome (saved / failed) — including
+   * writes whose enqueue() already returned 'pending'. Returns an
+   * unsubscribe function. Listeners never receive payload contents, only
+   * outcomes (no cross-account exposure: see notify()).
+   */
+  subscribeToOutcomes(listener: (outcome: SaveOutcome) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** Notify listeners of a terminal outcome. Listener errors are contained. */
+  private notify(outcome: SaveOutcome): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(outcome);
+      } catch {
+        // A broken listener must not break the write lifecycle.
+      }
+    }
+  }
+
   /** Collection path segment for the write kind. */
   private collectionOf(kind: QueuedKind): string {
     return kind === 'session' ? 'sessions' : 'painDiary';
-  }
-
-  private docPath(write: QueuedWrite): string {
-    return `users/${write.uid}/${this.collectionOf(write.kind)}/${write.recordId}`;
   }
 
   private docRef(write: QueuedWrite) {
@@ -127,12 +151,14 @@ export class WriteQueue {
     // ORIGINAL uid; a changed identity stops retries permanently.
     if (this.deps.currentUid() !== entry.uid) {
       this.queue.delete(entry.recordId);
-      return {
+      const outcome: SaveOutcome = {
         status: 'failed',
         recordId: entry.recordId,
         reason: 'Your sign-in changed before the record could be saved.',
         permanent: true,
       };
+      this.notify(outcome);
+      return outcome;
     }
 
     try {
@@ -141,9 +167,21 @@ export class WriteQueue {
         ...entry.payload,
         serverTimestamp: SERVER_TIMESTAMP_SENTINEL,
       });
-      this.queue.delete(entry.recordId);
       this.inflight.delete(entry.recordId);
-      return { status: 'saved', recordId: entry.recordId };
+      // The write may have resolved AFTER a logout/purge: the identity the
+      // queue is now serving decides whether this outcome is publishable.
+      // A stale-identity success is discarded silently (the write belonged
+      // to the previous account; purged payloads stay purged and no
+      // previous-account detail reaches the new session's listeners).
+      if (this.deps.currentUid() !== entry.uid) {
+        this.queue.delete(entry.recordId);
+        return { status: 'failed', recordId: entry.recordId, reason:
+          'Your sign-in changed before the record could be saved.', permanent: true };
+      }
+      this.queue.delete(entry.recordId);
+      const outcome: SaveOutcome = { status: 'saved', recordId: entry.recordId };
+      this.notify(outcome);
+      return outcome;
     } catch (err) {
       this.inflight.delete(entry.recordId);
       const code = firestoreCode(err);
@@ -159,7 +197,15 @@ export class WriteQueue {
 
       // Permanent OR ambiguous: resolve by checking the server document.
       const resolution = await this.resolveAmbiguous(entry);
+      // Same post-await identity gate: a resolution for the previous
+      // identity is NEVER notified to the new session.
+      if (this.deps.currentUid() !== entry.uid) {
+        this.queue.delete(entry.recordId);
+        return { status: 'failed', recordId: entry.recordId, reason:
+          'Your sign-in changed before the record could be saved.', permanent: true };
+      }
       this.queue.delete(entry.recordId);
+      this.notify(resolution);
       return resolution;
     }
   }

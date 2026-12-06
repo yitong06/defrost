@@ -1,6 +1,7 @@
 import { parseReference, serialiseReference } from '../movement/referenceRecording';
 import type { DataApi, PainEntry, SessionSummaryEntry } from '../types/ui';
 import type { SaveOutcome } from '../services/writeQueue';
+import { sortUnknownLast } from '../services/firebaseDataApi';
 import type { ReferencePoseRecord, ShoulderSide } from '../movement/types';
 import type { PatientAssessment } from '../services/assessment';
 import type { ReferenceBundle } from '../services/referencePersistence';
@@ -48,7 +49,7 @@ export function createMockDataApi(): DataApi {
       return { status: 'saved', recordId: `mock-${entries.length}` };
     },
     async listPainEntries(): Promise<PainEntry[]> {
-      return [...entries].sort((a, b) => b.timestamp - a.timestamp);
+      return sortUnknownLast(entries);
     },
     async saveReferencePose(reference: ReferencePoseRecord): Promise<void> {
       // Mock-only local persistence so the reference survives a page
@@ -76,7 +77,7 @@ export function createMockDataApi(): DataApi {
       return { status: 'saved', recordId: summary.sessionId };
     },
     async listSessionSummaries(): Promise<SessionSummaryEntry[]> {
-      return [...sessions].sort((a, b) => b.timestamp - a.timestamp);
+      return sortUnknownLast(sessions);
     },
 
     async getAssessment(exerciseId, shoulderSide): Promise<PatientAssessment | null> {
