@@ -1,0 +1,262 @@
+// Member 3 (Yonghee) — bounded IN-MEMORY write recovery.
+// Retries transiently-failed patient-record writes (session summaries, pain
+// diary entries) with strict identity binding. Deliberately NOT persistent:
+// nothing survives a refresh or browser close (no localStorage, no
+// persistent IndexedDB — health data stays out of unprotected storage).
+//
+// Failure model:
+// - TRANSIENT (Firestore 'unavailable' / 'network-request-failed' /
+//   'deadline-exceeded'): retried up to MAX_ATTEMPTS with backoff.
+// - PERMANENT (permission-denied, validation, and everything else):
+//   never retried; surfaced to the caller.
+// - AMBIGUOUS (an error after the SDK may have accepted the write, e.g. an
+//   app-level timeout while the promise stays unresolved): resolved by
+//   checking whether the stable-ID document already exists on the server
+//   with an IDENTICAL payload (server-generated fields excluded). Identical
+//   → treated as saved; conflicting → surfaced as a conflict, never
+//   overwritten (session/diary rules are create-only for a reason).
+//
+// Identity lifecycle: every queued write binds to the UID that created it.
+// Retries recheck the CURRENT uid; a guest→account upgrade (uid unchanged)
+// keeps pending writes, while logout/account switching STOPS retries and
+// purges the previous identity's payloads from memory — no cross-account
+// replay, no cross-account failure details.
+import { doc, setDoc, getDoc, serverTimestamp, type Firestore } from 'firebase/firestore';
+import type { SessionSummaryRecord, PainDiaryEntry } from './records';
+
+export type SaveOutcome =
+  | { status: 'saved'; recordId: string }
+  | { status: 'pending'; recordId: string; attempts: number }
+  | { status: 'failed'; recordId: string; reason: string; permanent: boolean };
+
+export type QueuedKind = 'session' | 'diary';
+
+export interface QueuedWrite {
+  kind: QueuedKind;
+  uid: string;
+  /** Stable document ID (session sessionId / diary capture-time uuid). */
+  recordId: string;
+  payload: SessionSummaryRecord | PainDiaryEntry;
+  attempts: number;
+  lastErrorCode?: string;
+}
+
+const MAX_ATTEMPTS = 3;
+const RETRY_DELAYS_MS = [500, 2000]; // backoff between attempts
+
+
+// Server-timestamp sentinel for every queued write (rules require it).
+const SERVER_TIMESTAMP_SENTINEL = serverTimestamp();
+
+/** Server-generated fields excluded from ambiguous-commit comparison. */
+const SERVER_FIELDS = new Set(['serverTimestamp']);
+
+function isTransientFirestoreCode(code: string | undefined): boolean {
+  return (
+    code === 'unavailable' ||
+    code === 'network-request-failed' ||
+    code === 'deadline-exceeded'
+  );
+}
+
+function firestoreCode(err: unknown): string | undefined {
+  return err instanceof Error && 'code' in err
+    ? String((err as { code?: unknown }).code)
+    : undefined;
+}
+
+function payloadWithoutServerFields(
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  const copy: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (!SERVER_FIELDS.has(key)) copy[key] = value;
+  }
+  return copy;
+}
+
+/** Shape of the store handed to the queue (db + identity provider). */
+export interface WriteQueueDeps {
+  db: Firestore;
+  /** Current signed-in uid at check time (null when signed out). */
+  currentUid: () => string | null;
+}
+
+export class WriteQueue {
+  private readonly queue = new Map<string, QueuedWrite>();
+  private readonly inflight = new Set<string>(); // SDK-accepted, unresolved
+  private flushing = false;
+  private readonly deps: WriteQueueDeps;
+
+  constructor(deps: WriteQueueDeps) {
+    this.deps = deps;
+  }
+
+  /** Collection path segment for the write kind. */
+  private collectionOf(kind: QueuedKind): string {
+    return kind === 'session' ? 'sessions' : 'painDiary';
+  }
+
+  private docPath(write: QueuedWrite): string {
+    return `users/${write.uid}/${this.collectionOf(write.kind)}/${write.recordId}`;
+  }
+
+  private docRef(write: QueuedWrite) {
+    return doc(this.deps.db, 'users', write.uid, this.collectionOf(write.kind), write.recordId);
+  }
+
+  /**
+   * Enqueue and attempt a write. Returns the terminal outcome when it
+   * resolves; a still-pending write resolves with status 'pending' (the
+   * caller surfaces it; flush() continues retrying in the background).
+   */
+  async enqueue(write: Omit<QueuedWrite, 'attempts'>): Promise<SaveOutcome> {
+    if (this.queue.has(write.recordId) || this.inflight.has(write.recordId)) {
+      // Already awaiting resolution — never submit a duplicate.
+      return { status: 'pending', recordId: write.recordId, attempts: 0 };
+    }
+    const entry: QueuedWrite = { ...write, attempts: 0 };
+    this.queue.set(write.recordId, entry);
+    return this.attempt(entry);
+  }
+
+  private async attempt(entry: QueuedWrite): Promise<SaveOutcome> {
+    entry.attempts += 1;
+
+    // Identity recheck BEFORE each submission: the operation belongs to its
+    // ORIGINAL uid; a changed identity stops retries permanently.
+    if (this.deps.currentUid() !== entry.uid) {
+      this.queue.delete(entry.recordId);
+      return {
+        status: 'failed',
+        recordId: entry.recordId,
+        reason: 'Your sign-in changed before the record could be saved.',
+        permanent: true,
+      };
+    }
+
+    try {
+      this.inflight.add(entry.recordId);
+      await setDoc(this.docRef(entry), {
+        ...entry.payload,
+        serverTimestamp: SERVER_TIMESTAMP_SENTINEL,
+      });
+      this.queue.delete(entry.recordId);
+      this.inflight.delete(entry.recordId);
+      return { status: 'saved', recordId: entry.recordId };
+    } catch (err) {
+      this.inflight.delete(entry.recordId);
+      const code = firestoreCode(err);
+
+      if (isTransientFirestoreCode(code) && entry.attempts < MAX_ATTEMPTS) {
+        // Bounded retry with backoff; stays pending meanwhile.
+        const delay = RETRY_DELAYS_MS[Math.min(entry.attempts - 1, RETRY_DELAYS_MS.length - 1)] ?? 2000;
+        setTimeout(() => {
+          void this.flush();
+        }, delay);
+        return { status: 'pending', recordId: entry.recordId, attempts: entry.attempts };
+      }
+
+      // Permanent OR ambiguous: resolve by checking the server document.
+      const resolution = await this.resolveAmbiguous(entry);
+      this.queue.delete(entry.recordId);
+      return resolution;
+    }
+  }
+
+  /**
+   * Ambiguous-commit resolution: an error does not prove the write failed
+   * (the SDK may have accepted it, or the promise may still be unresolved
+   * offline). Read the stable-ID document from the server:
+   * - exists with an IDENTICAL payload (server fields excluded) → SAVED;
+   * - exists with a CONFLICTING payload → failed as a conflict (never
+   *   overwritten — history is immutable);
+   * - does not exist → the error stands (permanent) or bounded-retry
+   *   continues for transient codes.
+   */
+  private async resolveAmbiguous(entry: QueuedWrite): Promise<SaveOutcome> {
+    try {
+      const snap = await getDoc(this.docRef(entry));
+      if (!snap.exists()) {
+        return {
+          status: 'failed',
+          recordId: entry.recordId,
+          reason: 'The record could not be saved.',
+          permanent: true,
+        };
+      }
+      const stored = snap.data() as Record<string, unknown>;
+      const original = payloadWithoutServerFields(
+        entry.payload as unknown as Record<string, unknown>,
+      );
+      const storedComparable = payloadWithoutServerFields(stored);
+      const identical =
+        Object.keys(original).length === Object.keys(storedComparable).length &&
+        Object.entries(original).every(([key, value]) =>
+          storedComparable[key] === value ||
+          // Timestamps compare by millis (Firestore Timestamp vs number).
+          (value !== null && typeof value === 'object' && 'toMillis' in (value as object)
+            ? (storedComparable[key] as { toMillis(): number }).toMillis?.() ===
+              (value as { toMillis(): number }).toMillis?.()
+            : false),
+        );
+      if (identical) {
+        return { status: 'saved', recordId: entry.recordId };
+      }
+      return {
+        status: 'failed',
+        recordId: entry.recordId,
+        reason: 'A different record with this identifier already exists.',
+        permanent: true,
+      };
+    } catch {
+      return {
+        status: 'failed',
+        recordId: entry.recordId,
+        reason: 'The record could not be saved.',
+        permanent: true,
+      };
+    }
+  }
+
+  /**
+   * Flush all pending writes for the CURRENT identity. Single-flight: a
+   * concurrent flush call returns immediately. Retries stop permanently for
+   * writes whose uid no longer matches; those payloads are PURGED from
+   * memory (never replayed against another account).
+   */
+  async flush(): Promise<void> {
+    if (this.flushing) return;
+    this.flushing = true;
+    try {
+      const currentUid = this.deps.currentUid();
+      for (const [recordId, entry] of [...this.queue.entries()]) {
+        if (this.inflight.has(recordId)) continue; // already awaiting ack
+        if (entry.uid !== currentUid) {
+          // Previous identity: stop retrying AND purge the payload.
+          this.queue.delete(recordId);
+          continue;
+        }
+        if (entry.attempts >= MAX_ATTEMPTS) {
+          this.queue.delete(recordId); // bounded: give up quietly (already surfaced)
+          continue;
+        }
+        await this.attempt(entry);
+      }
+    } finally {
+      this.flushing = false;
+    }
+  }
+
+  /** Pending writes for the current identity (UI surfacing). */
+  pendingFor(uid: string): QueuedWrite[] {
+    return [...this.queue.values()].filter((w) => w.uid === uid && !this.inflight.has(w.recordId));
+  }
+
+  /** Purge EVERYTHING on logout (sensitive payloads leave memory). */
+  purgeAll(): void {
+    this.queue.clear();
+    this.inflight.clear();
+  }
+}
+

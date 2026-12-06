@@ -10,8 +10,11 @@
 // records service, so no screen changes were needed.
 import type { DataApi, PainEntry, SessionSummaryEntry } from '../types/ui';
 import { deleteDoc, doc } from 'firebase/firestore';
-import { db } from './firebase';
-import { ensureSignedIn } from './auth';
+import { db, auth } from './firebase';
+import { ensureSignedIn, subscribeToAuthState, currentPatientId } from './auth';
+import { WriteQueue, type SaveOutcome } from './writeQueue';
+import { newDiaryRecordId } from './records';
+import { resolveEventTime } from './analytics';
 import {
   savePainDiaryEntry,
   getPainDiaryHistory,
@@ -31,20 +34,54 @@ import {
   deleteReferenceBundle as deleteReferenceBundleOp,
 } from './referencePersistence';
 
+// ONE shared queue per adapter: bounded in-memory retry with identity
+// binding (see writeQueue.ts). Purged on identity change; flushed on
+// restoration to the same identity.
+const writeQueue = new WriteQueue({
+  db,
+  currentUid: () => currentPatientId(),
+});
+
+let queueWired = false;
+function wireQueueIdentityLifecycle(): void {
+  if (queueWired) return;
+  queueWired = true;
+  // On any identity change (logout, account switch): stop application-level
+  // retries for the previous identity and PURGE its sensitive payloads from
+  // memory. The same-uid upgrade path never trips this (uid unchanged).
+  subscribeToAuthState((status) => {
+    if (status === null) {
+      writeQueue.purgeAll();
+    }
+  });
+}
+
 export function createFirebaseDataApi(): DataApi {
+  wireQueueIdentityLifecycle();
   return {
-    async savePainEntry(entry: PainEntry): Promise<void> {
-      await ensureSignedIn();
-      // A pre-exercise check-in carries painBefore; a post-session
-      // check-in carries painAfter. Both map onto the same diary entry
-      // shape the backend stores.
-      await savePainDiaryEntry({
+    async savePainEntry(entry: PainEntry): Promise<SaveOutcome> {
+      // Identity bound BEFORE any async work (queue rechecks on retry).
+      const recordId = newDiaryRecordId();
+      const clientTimestamp = entry.timestamp;
+      const payload = {
         painBefore: entry.painBefore ?? null,
         painAfter: entry.painAfter ?? null,
         // Daily-life activity check-ins from the post-session screen are
         // persisted, not discarded (was hardcoded {} before the audit fix).
         activities: entry.activities ?? {},
         stopConditionReported: entry.stopConditionReported,
+        // EVENT time captured at check-in — the diary's original history
+        // time, independent of the server's acknowledgement timestamp.
+        clientTimestamp,
+      };
+      const uid = currentPatientId();
+      await ensureSignedIn();
+      const boundUid = currentPatientId() ?? uid ?? '';
+      return writeQueue.enqueue({
+        kind: 'diary',
+        uid: boundUid,
+        recordId,
+        payload,
       });
       // The stop condition is also carried on the session summary by the
       // camera screen via wasStoppedEarly; no duplicate session write here.
@@ -56,16 +93,27 @@ export function createFirebaseDataApi(): DataApi {
       // Diary entries come back newest-first. Pre-session entries have
       // painAfter === null; post-session entries have painBefore === null.
       // Preserving both kinds: the pain diary timeline shows each check-in.
+      // EVENT time (check-in timestamp) is the history time; the server
+      // timestamp is the legacy fallback. Never Date.now() — a pending or
+      // missing timestamp must not render the entry as "just now".
       return entries
         .filter((e) => e.painBefore !== null || e.painAfter !== null)
-        .map((e) => ({
-          timestamp: e.serverTimestamp?.toMillis() ?? Date.now(),
-          painBefore: e.painBefore,
-          painAfter: e.painAfter,
-          stopConditionReported: e.stopConditionReported,
-          // Daily-life activity responses survive the round trip.
-          activities: e.activities,
-        }));
+        .map((e) => {
+          const resolved = resolveEventTime({
+            clientTimestamp: e.clientTimestamp,
+            serverTimestamp: e.serverTimestamp,
+          });
+          return {
+            // Unknown (0) sorts LAST and the screen can show "unknown time".
+            timestamp: resolved.ms === null ? Number.MAX_SAFE_INTEGER : resolved.ms,
+            timestampUnknown: resolved.ms === null,
+            painBefore: e.painBefore,
+            painAfter: e.painAfter,
+            stopConditionReported: e.stopConditionReported,
+            // Daily-life activity responses survive the round trip.
+            activities: e.activities,
+          };
+        });
     },
 
     async saveReferencePose(reference) {
@@ -91,39 +139,55 @@ export function createFirebaseDataApi(): DataApi {
       await deleteDoc(doc(db, 'users', uid, 'reference', 'current'));
     },
 
-    async saveSessionSummary(summary: SessionSummaryEntry): Promise<void> {
+    async saveSessionSummary(summary: SessionSummaryEntry): Promise<SaveOutcome> {
       // The backend contract: one document per COMPLETED session; the
       // caller (camera screen) skips empty sessions entirely.
+      // Identity bound BEFORE async work; the queue rechecks on retry.
+      const uid = currentPatientId();
       await ensureSignedIn();
-      await saveSessionSummaryRecord({
-        sessionId: summary.sessionId,
-        shoulderSide: summary.shoulderSide,
-        maxMeasuredAngleDeg: summary.maxMeasuredAngleDeg,
-        // Baseline snapshot from the active reference; 0 means "no
-        // reference" and the analytics layer treats it as not recorded.
-        baselineAngle: summary.baselineAngle,
-        prescribedTargetDeg: summary.prescribedTargetDeg,
-        pauseCount: summary.pauseCount,
-        wasStoppedEarly: summary.wasStoppedEarly,
-        startedAt: summary.startedAt,
-        endedAt: summary.endedAt,
-        durationSec: summary.durationSec,
-        validFrameRatio: summary.validFrameRatio,
-        // New optional fields: exercise identity + independent-assessment
-        // snapshots (null = not established / not advised — distinct from
-        // the legacy zero sentinel above).
-        exerciseId: summary.exerciseId,
-        assessedBaselineDeg: summary.assessedBaselineDeg ?? null,
-        assessedTargetDeg: summary.assessedTargetDeg ?? null,
+      const boundUid = currentPatientId() ?? uid ?? '';
+      return writeQueue.enqueue({
+        kind: 'session',
+        uid: boundUid,
+        recordId: summary.sessionId,
+        payload: {
+          sessionId: summary.sessionId,
+          shoulderSide: summary.shoulderSide,
+          maxMeasuredAngleDeg: summary.maxMeasuredAngleDeg,
+          // Baseline snapshot from the active reference; 0 means "no
+          // reference" and the analytics layer treats it as not recorded.
+          baselineAngle: summary.baselineAngle,
+          prescribedTargetDeg: summary.prescribedTargetDeg,
+          pauseCount: summary.pauseCount,
+          wasStoppedEarly: summary.wasStoppedEarly,
+          startedAt: summary.startedAt,
+          endedAt: summary.endedAt,
+          durationSec: summary.durationSec,
+          validFrameRatio: summary.validFrameRatio,
+          // New optional fields: exercise identity + independent-assessment
+          // snapshots (null = not established / not advised — distinct from
+          // the legacy zero sentinel above).
+          exerciseId: summary.exerciseId,
+          assessedBaselineDeg: summary.assessedBaselineDeg ?? null,
+          assessedTargetDeg: summary.assessedTargetDeg ?? null,
+        },
       });
     },
 
     async listSessionSummaries(): Promise<SessionSummaryEntry[]> {
       await ensureSignedIn();
       const history = await getSessionHistory();
-      return history.map((s) => ({
+      return history.map((s) => {
+        // EVENT time = the session's original start; server ack is the
+        // legacy fallback; unknown is explicit, never "now".
+        const resolved = resolveEventTime({
+          startedAt: s.startedAt,
+          serverTimestamp: s.serverTimestamp,
+        });
+        return {
         sessionId: s.sessionId,
-        timestamp: s.serverTimestamp?.toMillis() ?? s.startedAt,
+        timestamp: resolved.ms === null ? Number.MAX_SAFE_INTEGER : resolved.ms,
+        timestampUnknown: resolved.ms === null,
         shoulderSide: s.shoulderSide,
         maxMeasuredAngleDeg: s.maxMeasuredAngleDeg,
         baselineAngle: s.baselineAngle,
@@ -138,7 +202,8 @@ export function createFirebaseDataApi(): DataApi {
         exerciseId: (s as { exerciseId?: string }).exerciseId,
         assessedBaselineDeg: (s as { assessedBaselineDeg?: number | null }).assessedBaselineDeg,
         assessedTargetDeg: (s as { assessedTargetDeg?: number | null }).assessedTargetDeg,
-      }));
+        };
+      });
     },
 
     async getAssessment(exerciseId, shoulderSide) {
