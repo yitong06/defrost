@@ -94,7 +94,40 @@ describe('successful writes', () => {
     expect(store.docs.has(`users/${UID}/painDiary/diary-1`)).toBe(true);
     expect(setDocMock).toHaveBeenCalledTimes(1);
   });
+
+
+  it('scenario 1: committed-but-ack-lost resolves by server verification with NO second write', async () => {
+    // The document EXISTS on the server with the identical payload (the SDK
+    // committed but the acknowledgement was lost). The write fails
+    // ambiguously; getDocFromServer confirms the identical record — SAVED,
+    // with NO resubmission of the write.
+    store.docs.set(`users/${UID}/painDiary/diary-ack-lost`, {
+      ...diaryPayload(),
+      serverTimestamp: { toMillis: () => Date.UTC(2026, 11, 4) },
+    });
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('ambiguous'), { code: 'unknown-code' });
+    });
+
+    const outcomes: SaveOutcome[] = [];
+    queue.subscribeToOutcomes((o) => outcomes.push(o));
+    const outcome = await enqueueDiary('diary-ack-lost');
+    expect(outcome.status).toBe('saved');
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]?.status).toBe('saved');
+    // Exactly ONE submission attempt total (the ambiguous one); resolution
+    // came from server verification, not another write.
+    expect(setDocMock).toHaveBeenCalledTimes(1);
+    // The stored payload was NOT overwritten.
+    expect(
+      (store.docs.get(`users/${UID}/painDiary/diary-ack-lost`) as { serverTimestamp?: unknown })
+        .serverTimestamp,
+    ).toEqual({ toMillis: expect.any(Function) });
+    // Removed from the pending queue.
+    expect(queue.pendingFor(UID).map((w) => w.recordId)).not.toContain('diary-ack-lost');
+  });
 });
+
 
 describe('transient failures', () => {
   it('retries a transient network failure with backoff and eventually saves', async () => {
@@ -476,12 +509,19 @@ describe('unconfirmed pending retention', () => {
     expect(queue.pendingFor(UID).map((w) => w.recordId)).toContain('diary-unconfirmed-2');
 
     // Later: connectivity returns. The SDK write had REJECTED (never
-    // accepted), so a flush legitimately resubmits ONCE; the submission
-    // succeeds and the terminal outcome is notified.
+    // accepted), so a flush legitimately resubmits ONCE via the stable ID
+    // (scenario 2: bounded retry creating the document). Restoring the
+    // STORE-WRITING implementation directly — getMockImplementation() after
+    // a mockImplementationOnce chain returns the once-callback, not the
+    // beforeEach impl, which previously left the "restored" mock still
+    // throwing ambiguously.
     const outcomes: SaveOutcome[] = [];
     queue.subscribeToOutcomes((o) => outcomes.push(o));
-    const original = setDocMock.getMockImplementation();
-    setDocMock.mockReset().mockImplementation(original as never);
+    setDocMock.mockReset().mockImplementation(
+      async (ref: { __path: string }, data: Record<string, unknown>) => {
+        store.docs.set(ref.__path, data);
+      },
+    );
     await queue.flush();
 
     expect(store.docs.has(`users/${UID}/painDiary/diary-unconfirmed-2`)).toBe(true);
@@ -490,4 +530,37 @@ describe('unconfirmed pending retention', () => {
     // Exactly ONE resubmission happened (no duplicates).
     expect(setDocMock).toHaveBeenCalledTimes(1);
   });
+
+
+  it('scenario 1: committed-but-ack-lost resolves by server verification with NO second write', async () => {
+    // The document EXISTS on the server with the identical payload (the SDK
+    // committed but the acknowledgement was lost). The write fails
+    // ambiguously; getDocFromServer confirms the identical record — SAVED,
+    // with NO resubmission of the write.
+    store.docs.set(`users/${UID}/painDiary/diary-ack-lost`, {
+      ...diaryPayload(),
+      serverTimestamp: { toMillis: () => Date.UTC(2026, 11, 4) },
+    });
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('ambiguous'), { code: 'unknown-code' });
+    });
+
+    const outcomes: SaveOutcome[] = [];
+    queue.subscribeToOutcomes((o) => outcomes.push(o));
+    const outcome = await enqueueDiary('diary-ack-lost');
+    expect(outcome.status).toBe('saved');
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]?.status).toBe('saved');
+    // Exactly ONE submission attempt total (the ambiguous one); resolution
+    // came from server verification, not another write.
+    expect(setDocMock).toHaveBeenCalledTimes(1);
+    // The stored payload was NOT overwritten.
+    expect(
+      (store.docs.get(`users/${UID}/painDiary/diary-ack-lost`) as { serverTimestamp?: unknown })
+        .serverTimestamp,
+    ).toEqual({ toMillis: expect.any(Function) });
+    // Removed from the pending queue.
+    expect(queue.pendingFor(UID).map((w) => w.recordId)).not.toContain('diary-ack-lost');
+  });
 });
+
