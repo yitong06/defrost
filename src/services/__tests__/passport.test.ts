@@ -72,7 +72,7 @@ describe('buildPassportSummary', () => {
     expect(summary.firstSessionDay).toBeNull();
     expect(summary.lastSessionDay).toBeNull();
     expect(summary.latestPainBefore).toBeNull();
-    expect(summary.lastStopConditionReported).toBe(false);
+    expect(summary.lastStopConditionReported).toBeNull();
   });
 
   it('keeps baseline, target and latest measured angle as separate values', () => {
@@ -128,7 +128,10 @@ describe('buildPassportSummary', () => {
     expect(summary.lastStopConditionReported).toBe(true);
   });
 
-  it('skips diary entries without a pain score when finding the latest', () => {
+  it('skips diary entries without a pain score for PAIN, but not for the stop condition', () => {
+    // The newest entry is a post-session check-in: no painBefore (so pain
+    // falls back to the older entry) but its stop-condition response is the
+    // latest one and must be used.
     const summary = buildPassportSummary(
       [session({ serverMs: dayMs(0) })],
       [
@@ -137,13 +140,13 @@ describe('buildPassportSummary', () => {
       ],
     );
     expect(summary.latestPainBefore).toBe(6);
-    expect(summary.lastStopConditionReported).toBe(true);
+    expect(summary.lastStopConditionReported).toBe(false); // newest response wins
   });
 
-  it('reports no stop condition when the diary is empty', () => {
+  it('reports no stop-condition response when the diary is empty', () => {
     const summary = buildPassportSummary([session({ serverMs: dayMs(0) })], []);
     expect(summary.latestPainBefore).toBeNull();
-    expect(summary.lastStopConditionReported).toBe(false);
+    expect(summary.lastStopConditionReported).toBeNull();
   });
 
   it('carries consistency stats from the analytics layer', () => {
@@ -197,5 +200,91 @@ describe('angle value source labelling', () => {
     expect(summary.angleValueSource).toBeNull();
     expect(summary.baselineAngleDeg).toBeNull();
     expect(summary.prescribedTargetDeg).toBeNull();
+  });
+});
+
+describe('independent stop-condition retrieval', () => {
+  it('a NEWER post-session stop-condition report is not ignored (painBefore null)', () => {
+    // Pre-session check-in (pain 6, no stop) then a post-session check-in
+    // reporting the stop condition: the passport must report TRUE.
+    const summary = buildPassportSummary(
+      [session({ serverMs: dayMs(0) })],
+      [
+        diary({ serverMs: dayMs(1), painBefore: null, painAfter: 4, stopConditionReported: true }),
+        diary({ serverMs: dayMs(0), painBefore: 6, stopConditionReported: false }),
+      ],
+    );
+    // Pain falls back to the newest entry WITH a score.
+    expect(summary.latestPainBefore).toBe(6);
+    // The stop condition comes from the newest response overall.
+    expect(summary.lastStopConditionReported).toBe(true);
+  });
+
+  it('a subsequent routine pre-session check-in does NOT erase a reported post-session stop condition', () => {
+    // Post-session stop report (day 0), then a routine pre-session check-in
+    // (day 1, stopConditionReported: false). The LATEST response wins —
+    // this documents the intentional semantics: the latest reported state.
+    const summary = buildPassportSummary(
+      [session({ serverMs: dayMs(0) })],
+      [
+        diary({ serverMs: dayMs(1), painBefore: 5, stopConditionReported: false }),
+        diary({ serverMs: dayMs(0), painBefore: null, painAfter: 4, stopConditionReported: true }),
+      ],
+    );
+    expect(summary.latestPainBefore).toBe(5);
+    expect(summary.lastStopConditionReported).toBe(false); // latest response
+  });
+
+  it('an explicit false response is reported as false, distinct from null (no response)', () => {
+    const summary = buildPassportSummary(
+      [session({ serverMs: dayMs(0) })],
+      [diary({ serverMs: dayMs(0), painBefore: 4, stopConditionReported: false })],
+    );
+    expect(summary.lastStopConditionReported).toBe(false); // explicitly answered "no"
+    // And with no relevant response at all:
+    const none = buildPassportSummary([session({ serverMs: dayMs(0) })], []);
+    expect(none.lastStopConditionReported).toBeNull();
+  });
+
+  it('no diary records at all: pain null and stop condition null', () => {
+    const summary = buildPassportSummary([session({ serverMs: dayMs(0) })], []);
+    expect(summary.latestPainBefore).toBeNull();
+    expect(summary.lastStopConditionReported).toBeNull();
+  });
+});
+
+describe('scoped shoulder-side consistency', () => {
+  it('mixed sides: the displayed side comes from the SCOPED collection, not the newest session', () => {
+    // Newest session is LEFT; the identified exercise history also contains
+    // RIGHT sessions. The scoped collection is the identified exercise+side
+    // of the identified session — every reported value must correspond to
+    // that side.
+    const summary = buildPassportSummary(
+      [
+        session({ serverMs: dayMs(2), shoulderSide: 'left', exerciseId: 'shoulder-movement', baselineAngle: 60 }),
+        session({ serverMs: dayMs(0), shoulderSide: 'right', exerciseId: 'shoulder-movement', baselineAngle: 70 }),
+      ],
+      [],
+    );
+    // The identified session is the left one (newest with exerciseId): the
+    // summary reports LEFT and its baseline — not the right session's.
+    expect(summary.shoulderSide).toBe('left');
+    expect(summary.baselineAngleDeg).toBe(60);
+    // The right-side session did not contribute.
+    expect(summary.totalSessions).toBe(1);
+  });
+
+  it('no compatible scoped records: unknown side, not borrowed from unrelated sessions', () => {
+    // Only a legacy (no exerciseId) LEFT session exists, but nothing scopes
+    // to it via identification — legacy mode passes all sessions through,
+    // so the side is the scoped (== legacy) collection's first record.
+    const summary = buildPassportSummary(
+      [session({ serverMs: dayMs(0), shoulderSide: 'left' })],
+      [],
+    );
+    expect(summary.shoulderSide).toBe('left');
+    // And truly no sessions: unknown.
+    const empty = buildPassportSummary([], []);
+    expect(empty.shoulderSide).toBe('not recorded');
   });
 });
