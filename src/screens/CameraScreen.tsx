@@ -435,8 +435,11 @@ export function CameraScreen({
           prescribedTargetDeg: summary.prescribedTargetDeg,
           pauseCount: summary.pauseCount,
           wasStoppedEarly: stoppedEarly,
-          startedAt: summary.startedAt,
-          endedAt: summary.endedAt,
+          // Persisted times are EPOCH wall clock (patient history,
+          // ordering, passport); duration stays monotonic-domain.
+          // Null epoch (legacy) falls back to the local wall clock at save.
+          startedAt: summary.startedAtEpochMs ?? Date.now(),
+          endedAt: summary.endedAtEpochMs ?? Date.now(),
           durationSec: summary.durationSec,
           validFrameRatio: summary.validFrameRatio,
         }

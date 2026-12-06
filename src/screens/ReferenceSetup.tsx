@@ -8,6 +8,7 @@ import {
   captureReference,
   withApproval,
 } from '../movement/referenceRecording';
+import { checkLandmarkVisibility } from '../movement/landmarkVisibility';
 import { withSequenceApproval } from '../movement/movementSequenceRecorder';
 import { GhostSequencePlayer } from '../movement/ghostSequencePlayer';
 import type { MovementReferenceSequence } from '../movement/types';
@@ -114,6 +115,12 @@ function sampleCurrentFrame(
   const result = pose.detect(video, video.currentTime);
   if (!result?.landmarks?.length) return null;
   const landmarks = result.landmarks[0] as unknown as Landmark[];
+  // Per-landmark visibility gate (the engine's own check): a frame whose
+  // required shoulder/elbow/hip landmarks are unreliable is rejected, not
+  // sampled — matching MovementSequenceRecorder's capture philosophy.
+  if (!checkLandmarkVisibility(landmarks, side).quality.visibleLandmarks) {
+    return null;
+  }
   const triple = extractLandmarkTriple(landmarks, side);
   const angle = triple
     ? computeShoulderAngle(
@@ -354,6 +361,10 @@ export function ReferenceSetup({
       if (!poseRef.current) poseRef.current = new PoseDetectionEngine();
       const pose = poseRef.current;
       await pose.init();
+      // Fresh analysis run (new or re-analysed video): restart the analysis
+      // timeline so this video's t=0..N frames are all processed even if a
+      // previous video consumed higher frame ids.
+      pose.beginAnalysisSession();
 
       // Load and FULLY BUFFER the video before any seeking. Phone/screen-
       // recorder MP4s are often "non-faststart" (the index sits at the file
@@ -416,7 +427,11 @@ export function ReferenceSetup({
         return;
       }
 
-      // Phase 2 — full seek-based sampling pass.
+      // Phase 2 — full seek-based sampling pass. The pass seeks BACK to t=0
+      // after the pre-check consumed t up to ~2 s: reset the pose engine's
+      // frame-identity guard (source video time is not the analysis
+      // timeline; the engine's inference clock stays strictly increasing).
+      pose.beginAnalysisSession();
       setAnalysisStage('full');
       const samples: SampledFrame[] = [];
       for (let t = 0; t < duration; t += SAMPLE_INTERVAL_S) {
