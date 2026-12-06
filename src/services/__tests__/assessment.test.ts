@@ -36,17 +36,18 @@ const {
 
 vi.mock('firebase/firestore', () => ({
   doc: vi.fn((...args: unknown[]) => ({ __path: args.join('/') })),
-  getDoc: vi.fn((...args: unknown[]) => getDocMock(...args)),
-  getDocs: vi.fn((...args: unknown[]) => getDocsMock(...args)),
-  collection: vi.fn((..._args: unknown[]) => ({ __path: _args.join('/') })),
-  setDoc: vi.fn((...args: unknown[]) => setDocMock(...args)),
-  deleteDoc: vi.fn((...args: unknown[]) => deleteDocMock(...args)),
-  runTransaction: vi.fn((...args: unknown[]) => runTransactionMock(...args)),
-  serverTimestamp: vi.fn((...args: unknown[]) => serverTimestampMock(...args)),
+  getDoc: vi.fn((ref: { __path: string }) => getDocMock(ref)),
+  getDocs: vi.fn(() => getDocsMock()),
+  collection: vi.fn((...args: unknown[]) => ({ __path: args.join('/') })),
+  setDoc: vi.fn((ref: { __path: string }, data: Record<string, unknown>) => setDocMock(ref, data)),
+  deleteDoc: vi.fn((ref: { __path: string }) => deleteDocMock(ref)),
+  runTransaction: vi.fn((db: unknown, fn: (tx: unknown) => Promise<unknown>) =>
+    runTransactionMock(db, fn)),
+  serverTimestamp: vi.fn(() => serverTimestampMock()),
 }));
 
 vi.mock('../auth', () => ({
-  ensureSignedIn: (...args: unknown[]) => ensureSignedInMock(...args),
+  ensureSignedIn: () => ensureSignedInMock(),
 }));
 
 import { auth } from '../firebase';
@@ -60,7 +61,6 @@ import {
   assessmentDocId,
   AssessmentError,
   SUPPORTED_ANGLE_EXERCISES,
-  type PatientAssessment,
 } from '../assessment';
 
 const UID = 'patient-uid-1';

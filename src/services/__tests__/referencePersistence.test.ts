@@ -40,14 +40,14 @@ vi.mock('../firebase', () => ({
 
 vi.mock('firebase/firestore', () => ({
   doc: vi.fn((...args: unknown[]) => ({ __path: args.join('/') })),
-  setDoc: vi.fn((...args: unknown[]) => setDocMock(...args)),
-  getDoc: vi.fn((...args: unknown[]) => getDocMock(...args)),
-  writeBatch: vi.fn((...args: unknown[]) => writeBatchMock(...args)),
-  serverTimestamp: vi.fn((...args: unknown[]) => serverTimestampMock(...args)),
+  setDoc: vi.fn((ref: { __path: string }, data: Record<string, unknown>) => setDocMock(ref, data)),
+  getDoc: vi.fn((ref: { __path: string }) => getDocMock(ref)),
+  writeBatch: vi.fn(() => writeBatchMock()),
+  serverTimestamp: vi.fn(() => serverTimestampMock()),
 }));
 
 vi.mock('../auth', () => ({
-  ensureSignedIn: (...args: unknown[]) => ensureSignedInMock(...args),
+  ensureSignedIn: () => ensureSignedInMock(),
 }));
 
 vi.mock('../movementSequence', () => ({

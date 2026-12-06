@@ -12,7 +12,6 @@
 // suite: both emulators are probed BEFORE any Firebase import, the DEMO
 // project namespace is asserted, and production can never be reached.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import net from 'node:net';
 
 const OPT_IN = process.env.AUTH_EMULATOR === '1';
 const AUTH_EMULATOR_HOST = '127.0.0.1';
@@ -177,7 +176,6 @@ describe.skipIf(!OPT_IN)('assessment + reference bundle emulator suite (manual, 
   }
 
   it('concurrent baseline establishment: ONE value wins, idempotent', async () => {
-    const uid = auth.currentUser?.uid ?? '';
     // Two concurrent establishBaseline calls (real Firestore transactions).
     const [a, b] = await Promise.all([
       establishBaseline('shoulder-movement', 'right', 70),
@@ -214,7 +212,9 @@ describe.skipIf(!OPT_IN)('assessment + reference bundle emulator suite (manual, 
     const authMod = await import('firebase/auth');
     const uid = auth.currentUser?.uid ?? '';
     // A different authenticated user cannot read or write the assessment.
-    const attacker = await authMod.createUserWithEmailAndPassword(
+    // The account creation signs client2 IN as the attacker (side effect);
+    // the credential result itself is not needed.
+    await authMod.createUserWithEmailAndPassword(
       authClient2,
       `attacker-assessment-${Date.now()}@example.com`,
       'attacker-pass',
@@ -243,6 +243,48 @@ describe.skipIf(!OPT_IN)('assessment + reference bundle emulator suite (manual, 
       }),
     ).rejects.toThrow();
   });
+
+  it('a REJECTED atomic batch preserves both previous reference documents (real emulator)', async () => {
+    const fsMod = await import('firebase/firestore');
+    const uid = auth.currentUser?.uid ?? '';
+
+    // Seed both previous documents with valid writes.
+    await saveReferenceBundle({
+      exerciseId: 'shoulder-movement',
+      shoulderSide: 'right',
+      static: staticRecord(uid) as import('../referencePersistence').ReferenceBundle['static'],
+      sequence: sequence(uid) as import('../referencePersistence').ReferenceBundle['sequence'],
+    });
+    const beforeStatic = (await getDoc(doc(db, 'users', uid, 'reference', 'current'))).data();
+    const beforeSeq = (await getDoc(doc(db, 'users', uid, 'movementSequence', 'current'))).data();
+    expect(beforeStatic).not.toBeNull();
+    expect(beforeSeq).not.toBeNull();
+
+    // Build a batch whose SECOND write violates the security rules (a
+    // forged server timestamp): the emulator rejects the whole commit —
+    // neither document changes. This exercises real batch atomicity.
+    const batch = fsMod.writeBatch(db);
+    batch.set(doc(db, 'users', uid, 'reference', 'current'), {
+      ...staticRecord(uid),
+      patientId: uid,
+    });
+    batch.set(doc(db, 'users', uid, 'movementSequence', 'current'), {
+      ...sequence(uid),
+      // Forged timestamp: rules require the serverTimestamp sentinel.
+      serverCreatedAt: 12345,
+    });
+    await expect(batch.commit()).rejects.toThrow();
+
+    // BOTH previous documents are preserved exactly.
+    const afterStatic = (await getDoc(doc(db, 'users', uid, 'reference', 'current'))).data();
+    const afterSeq = (await getDoc(doc(db, 'users', uid, 'movementSequence', 'current'))).data();
+    expect(afterStatic).toEqual(beforeStatic);
+    expect(afterSeq).toEqual(beforeSeq);
+
+    // Cleanup.
+    await deleteDoc(doc(db, 'users', uid, 'reference', 'current'));
+    await deleteDoc(doc(db, 'users', uid, 'movementSequence', 'current'));
+  }, 60_000);
 
   it('atomic bundle: saves static + sequence together; deletion removes both; assessment survives', async () => {
     const uid = auth.currentUser?.uid ?? '';

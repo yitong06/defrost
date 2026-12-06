@@ -23,7 +23,6 @@ import {
   getDoc,
   getDocs,
   collection,
-  setDoc,
   deleteDoc,
   runTransaction,
   serverTimestamp,
@@ -57,11 +56,6 @@ export interface PatientAssessment {
   prescribedTargetDeg: number | null;
   /** Epoch ms of the last update (client clock; server timestamp also set). */
   updatedAt: number;
-}
-
-/** Fields as stored (server timestamp sentinel included). */
-interface AssessmentDoc extends PatientAssessment {
-  serverTimestamp: unknown;
 }
 
 export class AssessmentError extends Error {
