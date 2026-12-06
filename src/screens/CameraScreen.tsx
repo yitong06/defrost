@@ -73,8 +73,13 @@ const ERROR_MESSAGES: Record<CameraError['code'], string> = {
     'Something went wrong while starting the camera. Please go back to Home and try again.',
 };
 
-/** Standard demonstration clip shipped with the app (public/demo). */
-const DEFAULT_DEMO_VIDEO = '/demo/standard-exercise.mp4';
+/**
+ * Standard demonstration clip for the session page when the patient has no
+ * personal reference video: the FIRST standard exercise in the registry
+ * (public/exercises). Kept in sync with index.json by convention; the
+ * DemoVideoPlayer self-hides if the file is ever missing.
+ */
+const DEFAULT_DEMO_VIDEO = '/exercises/pendulum-swing.mp4';
 
 function formatAngle(value: number | null): string {
   return value === null || !Number.isFinite(value) ? '-' : `${Math.round(value)}°`;
