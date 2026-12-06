@@ -116,10 +116,59 @@ number) — legacy documents without it still validate; updates remain
 denied (immutability preserved). Emulator coverage added for both plus the
 invalid-value rejection.
 
-## 5. Frontend integration checklist
+## 5. Auth generation & save-status subscription (NEW)
+
+### subscribeToSaveOutcomes (DataApi)
+
+```ts
+subscribeToSaveOutcomes(listener: (outcome: SaveOutcome) => void): () => void
+```
+
+Identity-safe: notifications are delivered only while the subscribing
+session's identity is current. Covers the full lifecycle: the one-time
+`enqueue()` return, background retries, unresolved offline SDK writes that
+eventually resolve, and honest unconfirmed states.
+
+### Auth generation semantics
+
+Pending operations survive **same-uid re-authentication** (including the
+guest→account upgrade). They are invalidated — payloads purged, retries
+stopped — on genuine identity boundaries: **logout**, **direct uid
+change**, and **login following a logout** (even back to the same uid).
+A save whose captured original uid changes mid-operation fails with a
+typed identity error; nothing is silently re-attributed.
+
+### Offline SDK-accepted writes
+
+A `setDoc` promise that stays unresolved while offline is tracked (never
+resubmitted); the public save returns `pending` so navigation is never
+blocked, and the eventual terminal outcome arrives via
+`subscribeToSaveOutcomes`. If the server cannot be reached to confirm an
+ambiguous write, the state stays **unconfirmed pending** — never falsely
+reported as saved or permanently failed.
+
+### Manual diary retries (Abigail)
+
+One LOGICAL check-in must preserve across retries: the **same `entryId`**
+(new optional `PainEntry` field), the **same `clientTimestamp`**, and an
+**identical payload** — a retry then lands on the same document.
+
+### Relative-clock compatibility (heuristic)
+
+The movement engine's monotonic `startedAt`/`endedAt` (performance.now
+-derived, page-relative ms) are NOT epoch event times. Values before
+2001-09-09 (`PLAUSIBLE_EPOCH_MS`, a compatibility heuristic, not
+definitive validation) fall back to the confirmed server timestamp; else
+unknown. Yi Tong will land the proper epoch contract in the engine
+separately.
+
+## 6. Frontend integration checklist
 
 1. Replace the two `catch(() => {})` handlers with the outcome pattern (§1).
 2. Render `timestampUnknown` entries as "time unknown" (they sort last).
 3. Post-session banner states: saving/pending/saved/failed.
-4. Optional: surface `pendingFor(uid)` count if the patient navigates away
-   while a retry is in flight.
+4. Subscribe via `dataApi.subscribeToSaveOutcomes(...)` for final outcomes
+   of writes that returned `pending`.
+5. Preserve entryId + clientTimestamp + payload on manual diary retries (§5).
+6. CameraScreen should eventually pass `exerciseId` (coordinate with the
+   backend before mixing exercises in analytics).
