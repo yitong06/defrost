@@ -628,12 +628,9 @@ export function CameraScreen({
       <div className="mt-4 flex flex-col gap-6 sm:mt-8 lg:flex-row lg:items-start">
         <div className="w-full lg:w-2/3">
           <div className="flex flex-col items-start gap-4 sm:flex-row">
-            {/* Standard demonstration player: beside the camera on large
-                screens only; the interview-driven reminder complements (never
-                replaces) the ghost. On phones the camera must dominate. */}
-            <div className="hidden shrink-0 xl:block">
-              <DemoVideoPlayer src={demoSrc} />
-            </div>
+            {/* The demonstration video lives ONLY in the side panel /
+                below-camera card — never squeezed beside the live camera
+                (it shrank the camera feed; the camera is the session). */}
             <div
               className="relative w-full flex-1 overflow-hidden rounded-2xl bg-slate-900 shadow-sm ring-1 ring-slate-200"
               style={{ aspectRatio: '3 / 4' }}
@@ -677,23 +674,23 @@ export function CameraScreen({
                     <button
                       type="button"
                       onClick={handleTogglePause}
-                      className="min-h-[48px] flex-1 rounded-xl bg-white/90 px-3 text-base font-medium text-slate-900 backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                      className="min-h-[48px] flex-1 rounded-xl bg-white/90 px-3 text-sm font-semibold text-slate-900 backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 sm:text-base"
                     >
-                      {paused ? 'Resume' : 'Pause'}
+                      {paused ? 'Resume session' : 'Pause session'}
                     </button>
                     <button
                       type="button"
                       onClick={handleStopSession}
-                      className="min-h-[48px] flex-1 rounded-xl bg-rose-600/90 px-3 text-base font-medium text-white backdrop-blur transition-colors hover:bg-rose-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+                      className="min-h-[48px] flex-1 rounded-xl bg-rose-600/90 px-3 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-rose-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 sm:text-base"
                     >
-                      Stop
+                      Stop session
                     </button>
                     <button
                       type="button"
                       onClick={handlePainStop}
-                      className="min-h-[48px] flex-1 rounded-xl bg-amber-500/90 px-3 text-base font-medium text-slate-900 backdrop-blur transition-colors hover:bg-amber-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                      className="min-h-[48px] flex-1 rounded-xl bg-amber-600/95 px-3 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-amber-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 sm:text-base"
                     >
-                      Pain — stop
+                      Pain — stop now
                     </button>
                   </div>
                 </>
@@ -905,14 +902,22 @@ export function CameraScreen({
                 className="mt-3 w-full rounded-xl bg-slate-900"
               />
             </Card>
-          ) : reference ? (
+          ) : (
             <Card>
-              <p className="text-base text-slate-500">
-                Your saved reference is still shown as an outline. To also see the
-                movement video during sessions, upload it again from “My reference”.
-              </p>
+              {/* Same fallback as the mobile session page: the standard
+                  demonstration clip whenever no personal video is present
+                  (the blob URL never survives a page refresh). */}
+              <p className="text-lg font-medium text-slate-800">How to do it</p>
+              <DemoVideoPlayer src={demoSrc} />
+              {reference && (
+                <p className="mt-2 text-base text-slate-500">
+                  Your saved reference is still shown as an outline. To also see your
+                  own movement video during sessions, upload it again from “My
+                  reference”.
+                </p>
+              )}
             </Card>
-          ) : null}
+          )}
         </div>
       </div>
 

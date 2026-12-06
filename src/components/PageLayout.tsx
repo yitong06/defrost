@@ -16,13 +16,15 @@ interface PageLayoutProps {
 }
 
 /**
- * MedBridge-style layout: sticky top header with the logo, horizontal
- * nav pills and the account area (guest chip + Sign in, or profile
- * dropdown), full-width content below.
+ * MedBridge-style layout: sticky top header with the logo, nav pills and
+ * the account area (guest chip + Sign in, or profile dropdown),
+ * full-width content below.
  *
- * Phone compatibility: on narrow viewports the brand text collapses to
- * the icon only, the nav becomes a scrollable single row, and content
- * uses the full width with tighter padding.
+ * Responsive header strategy: the nav NEVER shares the brand row below 2xl
+ * — squeezed inline it overlapped the brand text and clipped the last
+ * items on laptop widths. Below 2xl (phones through desktops) the nav is
+ * a full-width left-right scroll strip on its own row under the brand,
+ * so the logo is never blocked; at 2xl+ it sits inline, centred.
  */
 export function PageLayout({
   route,
@@ -35,7 +37,7 @@ export function PageLayout({
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-        {/* Top row: brand + account (nav joins on sm+). */}
+        {/* Top row: brand + account only. */}
         <div className="mx-auto flex w-full max-w-6xl items-center gap-2 px-3 py-2 sm:gap-4 sm:px-6 sm:py-3">
           <button
             type="button"
@@ -51,10 +53,12 @@ export function PageLayout({
               </p>
             </div>
           </button>
-          {/* Desktop/tablet nav: inline, centred. */}
+
+          {/* xl+ only: nav inline, centred — genuinely room beside the
+              brand and account at wide viewports. */}
           <nav
             aria-label="Main navigation"
-            className="hidden min-w-0 flex-1 items-center justify-center gap-1 sm:flex"
+            className="hidden min-w-0 flex-1 items-center justify-center gap-1 2xl:flex"
           >
             {NAV_ITEMS.map((item) => {
               const active = route === item.route;
@@ -74,14 +78,15 @@ export function PageLayout({
               );
             })}
           </nav>
-          <div className="flex-1 sm:hidden" />
+          <div className="flex-1 2xl:hidden" />
           <AccountMenu status={account} loading={accountLoading} disabled={accountDisabled} />
         </div>
-        {/* Mobile nav: full-width swipe strip below the brand row. Hidden
-            scrollbar; swipe to reach later items — no arrow buttons. */}
+        {/* Below xl: full-width left-right scroll strip under the brand
+            row. The logo is never overlapped; later nav items are reached
+            by scrolling/swiping (hidden scrollbar, no arrow buttons). */}
         <nav
           aria-label="Main navigation"
-          className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 [scrollbar-width:none] sm:hidden [&::-webkit-scrollbar]:hidden"
+          className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 [scrollbar-width:none] 2xl:hidden [&::-webkit-scrollbar]:hidden"
         >
           {NAV_ITEMS.map((item) => {
             const active = route === item.route;

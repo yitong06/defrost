@@ -70,7 +70,7 @@ export function PainCheckIn({ onBack, onStopCondition, onContinue }: PainCheckIn
                 : 'bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100'
             }`}
           >
-            Yes
+            Yes, I have
           </Button>
           <Button
             onClick={() => setStopCondition(false)}
@@ -81,7 +81,7 @@ export function PainCheckIn({ onBack, onStopCondition, onContinue }: PainCheckIn
                 : 'bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100'
             }`}
           >
-            No
+            No, I don't
           </Button>
         </div>
       </Card>

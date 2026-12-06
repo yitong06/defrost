@@ -187,11 +187,11 @@ export function PostSessionCheckIn({ lastSummary, saveOutcome, onDone, onStopCon
             aria-pressed={difficulty === true}
             className={`flex-1 ${
               difficulty === true
-                ? 'bg-amber-500 text-white'
+                ? 'bg-amber-600 text-white'
                 : 'bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100'
             }`}
           >
-            Yes
+            Yes, harder
           </Button>
           <Button
             onClick={() => setDifficulty(false)}
@@ -202,7 +202,7 @@ export function PostSessionCheckIn({ lastSummary, saveOutcome, onDone, onStopCon
                 : 'bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100'
             }`}
           >
-            No
+            No, same as usual
           </Button>
         </div>
         {difficulty === true && (
@@ -267,7 +267,7 @@ export function PostSessionCheckIn({ lastSummary, saveOutcome, onDone, onStopCon
           onClick={onDone}
           className="bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
         >
-          Skip
+          Skip — back to Home
         </Button>
       </div>
     </div>
