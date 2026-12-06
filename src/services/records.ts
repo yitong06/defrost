@@ -44,6 +44,18 @@ export interface SessionSummaryRecord {
   endedAt: number; // epoch ms
   durationSec: number;
   validFrameRatio: number | null; // valid frames / processed frames (quality signal)
+  /**
+   * Optional exercise identity (new sessions) — prevents mixing
+   * incompatible measurements; absent on legacy records.
+   */
+  exerciseId?: string;
+  /**
+   * Independent-assessment snapshots at session time. null = not
+   * established / not advised (distinct from the legacy zero sentinel in
+   * baselineAngle/prescribedTargetDeg, kept for engine compatibility).
+   */
+  assessedBaselineDeg?: number | null;
+  assessedTargetDeg?: number | null;
 }
 
 function requireUid(): string {
