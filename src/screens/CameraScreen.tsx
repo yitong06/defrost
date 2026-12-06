@@ -905,14 +905,22 @@ export function CameraScreen({
                 className="mt-3 w-full rounded-xl bg-slate-900"
               />
             </Card>
-          ) : reference ? (
+          ) : (
             <Card>
-              <p className="text-base text-slate-500">
-                Your saved reference is still shown as an outline. To also see the
-                movement video during sessions, upload it again from “My reference”.
-              </p>
+              {/* Same fallback as the mobile session page: the standard
+                  demonstration clip whenever no personal video is present
+                  (the blob URL never survives a page refresh). */}
+              <p className="text-lg font-medium text-slate-800">How to do it</p>
+              <DemoVideoPlayer src={demoSrc} />
+              {reference && (
+                <p className="mt-2 text-base text-slate-500">
+                  Your saved reference is still shown as an outline. To also see your
+                  own movement video during sessions, upload it again from “My
+                  reference”.
+                </p>
+              )}
             </Card>
-          ) : null}
+          )}
         </div>
       </div>
 
