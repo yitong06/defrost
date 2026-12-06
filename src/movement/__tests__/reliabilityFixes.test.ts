@@ -184,6 +184,113 @@ describe('M-2: concurrent MediaPipe initialisation', () => {
   });
 });
 
+// --- Analysis-lifecycle (uploaded-video backward seek / reuse) -------------
+
+describe('analysis session lifecycle (backward seek + video reuse)', () => {
+  beforeEach(() => {
+    mockDetectForVideo.mockClear();
+    mockCreateFromOptions.mockClear();
+    mockCreateFromOptions.mockImplementation(async () => ({
+      detectForVideo: mockDetectForVideo,
+      close: mockClose,
+    }));
+  });
+
+  const makeVideo = (currentTime = 0) =>
+    ({ readyState: 2, currentTime }) as unknown as HTMLVideoElement;
+
+  it('regression (P1-4): pre-check then a BACKWARD full pass — early frames are processed after beginAnalysisSession', async () => {
+    const engine = new PoseDetectionEngine({ delegate: 'CPU' });
+    await engine.init();
+    const video = makeVideo(0);
+    // Pre-check: t = 0.0 … 2.0 (forward).
+    for (let t = 0; t <= 2.0; t += 0.1) {
+      (video as unknown as { currentTime: number }).currentTime = t;
+      engine.detect(video, t);
+    }
+    const precheckCalls = mockDetectForVideo.mock.calls.length;
+    // WITHOUT a reset, the full pass restarting at t=0 would be rejected:
+    (video as unknown as { currentTime: number }).currentTime = 0;
+    expect(engine.detect(video, 0)).toBeNull(); // guard active (correct)
+    // The uploaded-video pipeline resets the analysis timeline first:
+    engine.beginAnalysisSession();
+    let processed = 0;
+    for (let t = 0; t <= 1.0; t += 0.1) {
+      (video as unknown as { currentTime: number }).currentTime = t;
+      if (engine.detect(video, t) !== null) processed++;
+    }
+    // Early frames (t < 2.0, previously consumed by the pre-check) now
+    // process — the backward-seek data loss is fixed.
+    expect(processed).toBe(11);
+    expect(mockDetectForVideo.mock.calls.length).toBeGreaterThan(precheckCalls);
+    engine.close();
+  });
+
+  it('regression (P1-5): a SECOND video reuses the landmarker after beginAnalysisSession', async () => {
+    const engine = new PoseDetectionEngine({ delegate: 'CPU' });
+    await engine.init();
+    // First video: up to t = 5.0.
+    const v1 = makeVideo(0);
+    for (let t = 0; t <= 5.0; t += 0.5) {
+      (v1 as unknown as { currentTime: number }).currentTime = t;
+      engine.detect(v1, t);
+    }
+    // Second video starts at t = 0 — the OLD frame-id guard would reject
+    // everything; the new analysis session resets it without recreating
+    // the landmarker:
+    engine.beginAnalysisSession();
+    expect(mockCreateFromOptions).toHaveBeenCalledTimes(1); // reused
+    const v2 = makeVideo(0);
+    let processed = 0;
+    for (let t = 0; t <= 1.0; t += 0.25) {
+      (v2 as unknown as { currentTime: number }).currentTime = t;
+      if (engine.detect(v2, t) !== null) processed++;
+    }
+    expect(processed).toBe(5);
+    expect(mockCreateFromOptions).toHaveBeenCalledTimes(1); // still ONE landmarker
+    engine.close();
+  });
+
+  it('the MediaPipe inference clock stays strictly increasing across analysis sessions', async () => {
+    const engine = new PoseDetectionEngine({ delegate: 'CPU' });
+    await engine.init();
+    const video = makeVideo(0);
+    engine.detect(video, 5.0);
+    engine.beginAnalysisSession();
+    engine.detect(video, 0);
+    engine.beginAnalysisSession();
+    engine.detect(video, 0);
+    const timestamps = mockDetectForVideo.mock.calls.map((c) => c[1] as number);
+    for (let i = 1; i < timestamps.length; i++) {
+      expect(timestamps[i]!).toBeGreaterThan(timestamps[i - 1]!);
+    }
+    engine.close();
+  });
+
+  it('duplicate frames within one analysis session are still rejected (guard preserved)', async () => {
+    const engine = new PoseDetectionEngine({ delegate: 'CPU' });
+    await engine.init();
+    const video = makeVideo(1.5);
+    engine.detect(video, 1.5);
+    expect(engine.detect(video, 1.5)).toBeNull(); // duplicate
+    expect(engine.detect(video, 1.2)).toBeNull(); // out-of-order within session
+    engine.close();
+  });
+
+  it('live-camera semantics unchanged: forward-only needs no reset', async () => {
+    const engine = new PoseDetectionEngine({ delegate: 'CPU' });
+    await engine.init();
+    const video = makeVideo(0);
+    let processed = 0;
+    for (let t = 0; t < 3; t += 0.5) {
+      (video as unknown as { currentTime: number }).currentTime = t;
+      if (engine.detect(video, t) !== null) processed++;
+    }
+    expect(processed).toBe(6);
+    engine.close();
+  });
+});
+
 // --- Session aggregation ----------------------------------------------------
 
 import { SessionAggregator } from '../sessionAggregation';
@@ -221,9 +328,15 @@ describe('SessionAggregator', () => {
     expect(summary.prescribedTargetDeg).toBe(45);
     expect(summary.pauseCount).toBe(0);
     expect(summary.wasStoppedEarly).toBe(false);
-    expect(summary.startedAt).toBe(1000);
-    expect(summary.endedAt).toBe(4000);
+    expect(summary.startedAtMonotonicMs).toBe(1000);
+    expect(summary.endedAtMonotonicMs).toBe(4000);
     expect(summary.durationSec).toBe(3);
+    // Epoch fields exist and are in a plausible epoch range (not the
+    // monotonic values).
+    expect(summary.startedAtEpochMs).not.toBeNull();
+    expect(summary.startedAtEpochMs!).toBeGreaterThan(1_000_000_000_000);
+    expect(summary.endedAtEpochMs).not.toBeNull();
+    expect(summary.endedAtEpochMs!).toBeGreaterThan(1_000_000_000_000);
     expect(summary.validFrameRatio).toBeCloseTo(1, 5);
   });
 

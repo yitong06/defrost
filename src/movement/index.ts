@@ -101,6 +101,22 @@ export type {
   MovementReferenceSequence,
   MovementSequenceFrame,
 } from './types';
+export {
+  exerciseCapabilities,
+  exerciseMeasurementPolicy,
+  EXERCISE_CAPABILITIES,
+  UNKNOWN_EXERCISE_CAPABILITIES,
+  DEFAULT_EXERCISE_CAPABILITIES,
+} from './exerciseCapabilities';
+export type {
+  ExerciseMeasurementCapabilities,
+  ExerciseMeasurementPolicy,
+} from './exerciseCapabilities';
+export {
+  gateStaticReference,
+  gateAnimatedReference,
+} from './referenceGating';
+export type { ReferenceGateResult } from './referenceGating';
 export { isMeasurementFresh, MEASUREMENT_FRESHNESS_MS } from './measurementFreshness';
 export {
   DiagnosticsRecorder,
