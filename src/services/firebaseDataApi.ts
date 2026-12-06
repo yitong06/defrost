@@ -15,6 +15,21 @@ import { ensureSignedIn, subscribeToAuthState, currentPatientId } from './auth';
 import { WriteQueue, type SaveOutcome } from './writeQueue';
 import { newDiaryRecordId } from './records';
 import { resolveEventTime, sortUnknownLast } from './analytics';
+
+/**
+ * Removes undefined-valued keys from a payload before a Firestore write.
+ * With the default getFirestore configuration, an undefined field makes the
+ * SDK reject the entire write — the exact defect behind sessions silently
+ * failing to persist. Keys are OMITTED (not null-coerced) so legacy
+ * documents keep their shape and callers opt in per field.
+ */
+function pruneUndefined<T extends Record<string, unknown>>(payload: T): T {
+  const pruned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (value !== undefined) pruned[key] = value;
+  }
+  return pruned as T;
+}
 import {
   getPainDiaryHistory,
   saveReferencePose,
@@ -33,25 +48,105 @@ import {
 } from './referencePersistence';
 
 // ONE shared queue per adapter: bounded in-memory retry with identity
-// binding (see writeQueue.ts). Purged on identity change; flushed on
-// restoration to the same identity.
+// binding (see writeQueue.ts).
+//
+// Auth GENERATION lifecycle: the generation increments ONLY on genuine
+// identity boundaries —
+//   1. logout (any identity → null),
+//   2. a direct uid change while signed in (guest A → account B),
+//   3. a login following a logout (null → uid, i.e. a NEW session).
+// Repeated same-uid notifications (including the extra emissions around a
+// same-uid guest→account upgrade) do NOT bump the generation, so pending
+// operations survive upgrades. Queued writes carry the generation they were
+// created in; a retry after a generation change is rejected and its payload
+// purged — pre-logout writes can never land after a logout/relogin even to
+// the SAME uid.
+const authGeneration = { current: 0 };
+let lastUid: string | null | undefined = undefined; // undefined = not yet restored
+let loggedOut = false;
+
 const writeQueue = new WriteQueue({
   db,
   currentUid: () => currentPatientId(),
+  currentGeneration: () => authGeneration.current,
 });
 
 let queueWired = false;
 function wireQueueIdentityLifecycle(): void {
   if (queueWired) return;
   queueWired = true;
-  // On any identity change (logout, account switch): stop application-level
-  // retries for the previous identity and PURGE its sensitive payloads from
-  // memory. The same-uid upgrade path never trips this (uid unchanged).
   subscribeToAuthState((status) => {
-    if (status === null) {
-      writeQueue.purgeAll();
+    const uid = status?.uid ?? null;
+    if (lastUid === undefined) {
+      // Initial restoration: not a boundary, just the starting point.
+      lastUid = uid;
+      loggedOut = uid === null;
+      return;
     }
+    if (uid === lastUid) {
+      // Same identity re-notified (includes same-uid upgrade emissions):
+      // NOT a boundary — pending writes survive.
+      // A login following a logout to the same uid IS a new generation
+      // (handled below via the loggedOut flag before this line can match…
+      // actually if loggedOut and uid becomes non-null with the same value
+      // as before logout, we must still treat it as a boundary).
+    }
+    if (loggedOut && uid !== null) {
+      // Login after logout: a NEW auth session — even to the same uid.
+      authGeneration.current += 1;
+      writeQueue.onGenerationBoundary();
+      loggedOut = false;
+      lastUid = uid;
+      return;
+    }
+    if (uid !== lastUid) {
+      // Direct identity change (logout to null, or uid A → uid B):
+      // purge and bump the generation.
+      authGeneration.current += 1;
+      writeQueue.onGenerationBoundary();
+      writeQueue.purgeAll();
+      loggedOut = uid === null;
+      lastUid = uid;
+      return;
+    }
+    lastUid = uid;
   });
+}
+
+/**
+ * Typed identity error for save operations: the original captured uid no
+ * longer owns the operation (direct uid change, or a generation boundary
+ * such as logout/relogin). Never a silent re-attribution.
+ */
+export class SaveIdentityError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SaveIdentityError';
+  }
+}
+
+/**
+ * Identity binding for save operations: the ORIGINAL uid captured BEFORE
+ * any asynchronous work owns the operation. The ONLY allowed transition is
+ * the initial guest creation (null → uid) during ensureSignedIn —
+ * unresolved authentication restoration is indistinguishable from a fresh
+ * visitor, so the newly created guest uid legitimately owns the write.
+ * Any OTHER change (uid A → uid B, or a generation boundary) throws.
+ */
+async function resolveBoundUid(): Promise<string> {
+  const original = currentPatientId();
+  await ensureSignedIn();
+  const now = currentPatientId();
+  if (now === null) {
+    throw new SaveIdentityError('Sign-in could not be established. Nothing was saved.');
+  }
+  if (original !== null && now !== original) {
+    throw new SaveIdentityError(
+      'Your sign-in changed before the record could be saved. Nothing was saved — please retry.',
+    );
+  }
+  // original === null → initial guest creation: the fresh uid owns the write.
+  return now;
 }
 
 export function createFirebaseDataApi(): DataApi {
@@ -59,7 +154,10 @@ export function createFirebaseDataApi(): DataApi {
   return {
     async savePainEntry(entry: PainEntry): Promise<SaveOutcome> {
       // Identity bound BEFORE any async work (queue rechecks on retry).
-      const recordId = newDiaryRecordId();
+      // A LOGICAL CHECK-IN keeps the same entryId, clientTimestamp and
+      // immutable payload across manual retries (the screen supplies the
+      // entryId it captured at first attempt — see the integration doc).
+      const recordId = entry.entryId ?? newDiaryRecordId();
       const clientTimestamp = entry.timestamp;
       const payload = {
         painBefore: entry.painBefore ?? null,
@@ -72,14 +170,22 @@ export function createFirebaseDataApi(): DataApi {
         // time, independent of the server's acknowledgement timestamp.
         clientTimestamp,
       };
-      const uid = currentPatientId();
-      await ensureSignedIn();
-      const boundUid = currentPatientId() ?? uid ?? '';
+      let boundUid: string;
+      try {
+        boundUid = await resolveBoundUid();
+      } catch (err) {
+        return {
+          status: 'failed',
+          recordId,
+          reason: err instanceof Error ? err.message : 'The record could not be saved.',
+          permanent: true,
+        };
+      }
       return writeQueue.enqueue({
         kind: 'diary',
         uid: boundUid,
         recordId,
-        payload,
+        payload: pruneUndefined(payload),
       });
       // The stop condition is also carried on the session summary by the
       // camera screen via wasStoppedEarly; no duplicate session write here.
@@ -145,9 +251,17 @@ export function createFirebaseDataApi(): DataApi {
       // The backend contract: one document per COMPLETED session; the
       // caller (camera screen) skips empty sessions entirely.
       // Identity bound BEFORE async work; the queue rechecks on retry.
-      const uid = currentPatientId();
-      await ensureSignedIn();
-      const boundUid = currentPatientId() ?? uid ?? '';
+      let boundUid: string;
+      try {
+        boundUid = await resolveBoundUid();
+      } catch (err) {
+        return {
+          status: 'failed',
+          recordId: summary.sessionId,
+          reason: err instanceof Error ? err.message : 'The record could not be saved.',
+          permanent: true,
+        };
+      }
       return writeQueue.enqueue({
         kind: 'session',
         uid: boundUid,
@@ -167,11 +281,14 @@ export function createFirebaseDataApi(): DataApi {
           durationSec: summary.durationSec,
           validFrameRatio: summary.validFrameRatio,
           // New optional fields: exercise identity + independent-assessment
-          // snapshots (null = not established / not advised — distinct from
-          // the legacy zero sentinel above).
-          exerciseId: summary.exerciseId,
-          assessedBaselineDeg: summary.assessedBaselineDeg ?? null,
-          assessedTargetDeg: summary.assessedTargetDeg ?? null,
+          // snapshots. Keys are included ONLY when the caller supplied
+          // them — undefined values would make the Firestore SDK reject
+          // the whole write (default getFirestore has no
+          // ignoreUndefinedProperties), and null-coercing absent snapshots
+          // would persist "not assessed" as if measured.
+          ...(summary.exerciseId !== undefined ? { exerciseId: summary.exerciseId } : {}),
+          ...(summary.assessedBaselineDeg !== undefined ? { assessedBaselineDeg: summary.assessedBaselineDeg } : {}),
+          ...(summary.assessedTargetDeg !== undefined ? { assessedTargetDeg: summary.assessedTargetDeg } : {}),
         },
       });
     },

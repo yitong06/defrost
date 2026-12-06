@@ -10,6 +10,13 @@ export interface PainEntry {
    * manageable. Optional so pre-session check-ins stay unchanged.
    */
   activities?: Record<string, boolean>;
+  /**
+   * Stable record id for one LOGICAL check-in: supplied by the screen on a
+   * manual retry so the same entryId (and clientTimestamp, and identical
+   * payload) is retained — a retried check-in lands on the same document
+   * instead of duplicating. Omitted on first attempts.
+   */
+  entryId?: string;
 }
 
 /**
