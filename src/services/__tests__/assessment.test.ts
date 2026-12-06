@@ -40,7 +40,9 @@ vi.mock('firebase/firestore', () => ({
   doc: vi.fn((...args: unknown[]) => ({ __path: args.slice(1).join('/') })),
   getDoc: vi.fn((ref: { __path: string }) => getDocMock(ref)),
   getDocs: vi.fn(() => getDocsMock()),
-  collection: vi.fn((...args: unknown[]) => ({ __path: args.join('/') })),
+  // Drop the leading db argument, consistent with the doc() mock, so
+  // collection paths match the shared document map's keys.
+  collection: vi.fn((...args: unknown[]) => ({ __path: args.slice(1).join('/') })),
   setDoc: vi.fn((ref: { __path: string }, data: Record<string, unknown>) => setDocMock(ref, data)),
   deleteDoc: vi.fn((ref: { __path: string }) => deleteDocMock(ref)),
   runTransaction: vi.fn((_db: unknown, fn: (tx: unknown) => Promise<unknown>) =>
@@ -110,12 +112,14 @@ beforeEach(() => {
     exists: () => docs.has(ref.__path),
     data: () => docs.get(ref.__path),
   }));
-  getDocsMock.mockReset().mockResolvedValue({
+  // Read the map at CALL time (documents may be created during the test);
+  // a mockResolvedValue would freeze a snapshot of the empty map.
+  getDocsMock.mockReset().mockImplementation(async () => ({
     docs: [...docs.entries()].map(([path, data]) => ({
       data: () => data,
       id: path.split('/').pop() ?? '',
     })),
-  });
+  }));
   setDocMock.mockReset().mockImplementation(async (ref: { __path: string }, data: Record<string, unknown>) => {
     docs.set(ref.__path, data);
   });
