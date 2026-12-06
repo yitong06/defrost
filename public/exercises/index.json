@@ -1,0 +1,10 @@
+[
+  {
+    "exerciseId": "pendulum-swing",
+    "name": "Pendulum swing",
+    "description": "Let your arm hang and swing gently — the classic frozen-shoulder warm-up.",
+    "videoPath": "/exercises/pendulum-swing.mp4",
+    "landmarksPath": "/exercises/pendulum-swing-landmarks.json",
+    "shoulderSide": "right"
+  }
+]

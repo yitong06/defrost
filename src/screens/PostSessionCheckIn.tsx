@@ -206,7 +206,7 @@ export function PostSessionCheckIn({ lastSummary, onDone, onStopCondition }: Pos
           </Button>
         </div>
       </Card>
-      <div className="mt-8 flex gap-4">
+      <div className="mt-8 flex flex-col gap-4 sm:flex-row">
         <Button
           onClick={handleSubmit}
           disabled={!canSubmit}

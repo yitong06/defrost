@@ -1,4 +1,4 @@
-import { Activity, BookHeart, Camera, Share2, TrendingUp } from 'lucide-react';
+import { Activity, BookHeart, Camera, Share2, TrendingUp, Video } from 'lucide-react';
 import type { RouteName } from '../components/Sidebar';
 
 interface HomeProps {
@@ -25,9 +25,16 @@ const cards: {
     icon: Activity,
   },
   {
+    route: 'exercises',
+    title: 'Exercises',
+    description: 'Pick a guided exercise and follow the moving ghost.',
+    tag: 'Standard library',
+    icon: Video,
+  },
+  {
     route: 'set-reference',
-    title: 'Set up reference',
-    description: 'Record the movement your physiotherapist approved.',
+    title: 'My reference',
+    description: 'Upload the movement your physiotherapist approved.',
     tag: 'My reference',
     icon: Camera,
   },

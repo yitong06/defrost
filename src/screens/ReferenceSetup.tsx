@@ -22,11 +22,15 @@ import { drawSkeleton } from '../movement/skeletonRenderer';
 import { useDataApi } from '../DataApiContext';
 import { saveMovementSequence, deleteMovementSequence } from '../services/movementSequence';
 import { AuthError, ensureSignedIn } from '../services/auth';
+import type { ActiveExercise } from '../services/standardExercises';
 
 interface ReferenceSetupProps {
   reference: ReferencePoseRecord | null;
   /** The active animated sequence, for the saved-reference status card. */
   sequence: MovementReferenceSequence | null;
+  /** The patient's current exercise source (standard pick / own video). */
+  activeExercise: ActiveExercise | null;
+  onBrowseExercises: () => void;
   onReferenceSaved: (
     record: ReferencePoseRecord,
     sequence: MovementReferenceSequence | null,
@@ -158,8 +162,8 @@ function pickPeakFrame(frames: SampledFrame[]): SampledFrame {
 /**
  * Build a MovementReferenceSequence from the sampled video frames (the
  * same shape the engine's live recorder produces): elapsed timestamps
- * relative to the first frame, the measured max angle, and derived
- * baseline/target from the movement itself.
+ * relative to the first frame and the measured max angle. Baseline is
+ * the first sampled pose; the target is human-entered at save time.
  */
 function buildSequence(
   samples: SampledFrame[],
@@ -202,8 +206,10 @@ function buildSequence(
     durationMs: frames[frames.length - 1]!.elapsedMs,
     frames,
     maxAngleDeg: maxAngle,
-    baselineAngle: maxAngle,
-    prescribedTargetDeg: maxAngle,
+    // Baseline = the first sampled pose (setup-time ability); the target
+    // is human-entered and applied at save time via withSequenceApproval.
+    baselineAngle: frames[0]!.angleDeg,
+    prescribedTargetDeg: 0,
     reportedApproval: { approved: false },
   };
 }
@@ -211,6 +217,8 @@ function buildSequence(
 export function ReferenceSetup({
   reference,
   sequence: activeSequence,
+  activeExercise,
+  onBrowseExercises,
   onReferenceSaved,
   onReferenceDeleted,
   onStartSession,
@@ -241,6 +249,9 @@ export function ReferenceSetup({
     peakTimeSec: number;
     approved: boolean | null;
   } | null>(null);
+  // Optional physio-advised target (degrees). Blank ⇒ 0 = not set; the
+  // backend contract requires a HUMAN-ENTERED target, never derived.
+  const [targetInput, setTargetInput] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
@@ -415,11 +426,12 @@ export function ReferenceSetup({
         {
           patientId,
           shoulderSide: side,
-          // Baseline and target are derived by the physiotherapist from the
-          // recorded movement, never typed by the patient: store the
-          // measured angles so the record is complete without a form.
+          // Baseline = the measured angle of the reference pose itself (the
+          // patient's ability at setup time). The TARGET is never derived:
+          // it is human-entered from professional instruction (optional,
+          // backend contract in services/records.ts) — 0 means not set.
           baselineAngle: peak.angleDeg,
-          prescribedTargetDeg: peak.angleDeg,
+          prescribedTargetDeg: 0,
         },
       );
       if (!capture.ok || !capture.reference) {
@@ -476,19 +488,41 @@ export function ReferenceSetup({
       .finally(() => setDeleting(false));
   }
 
+  /** Optional target entry: blank ⇒ 0 (not set); otherwise 1–360. */
+  function parsedTargetDeg(): number {
+    const trimmed = targetInput.trim();
+    if (trimmed === '') return 0;
+    if (!/^\d+$/.test(trimmed)) return 0;
+    const value = Number(trimmed);
+    return value >= 1 && value <= 360 ? value : 0;
+  }
+
+  function isTargetInputValid(): boolean {
+    const trimmed = targetInput.trim();
+    if (trimmed === '') return true;
+    return /^\d+$/.test(trimmed) && Number(trimmed) >= 1 && Number(trimmed) <= 360;
+  }
+
   function handleSave() {
     if (!review) return;
+    const targetDeg = parsedTargetDeg();
     const record =
       review.approved !== null
-        ? withApproval(review.record, { approved: review.approved })
-        : review.record;
+        ? withApproval(
+            { ...review.record, prescribedTargetDeg: targetDeg },
+            { approved: review.approved },
+          )
+        : { ...review.record, prescribedTargetDeg: targetDeg };
     // Approval never carries over automatically: applied to the sequence
     // explicitly with the engine's withSequenceApproval. A null sequence
     // (video too short/unstable to animate) saves the static reference only.
     const sequence = review.sequence
-      ? withSequenceApproval(review.sequence, {
-          approved: review.approved ?? false,
-        })
+      ? withSequenceApproval(
+          { ...review.sequence, prescribedTargetDeg: targetDeg },
+          {
+            approved: review.approved ?? false,
+          },
+        )
       : null;
     setSaving(true);
     void dataApi
@@ -624,11 +658,31 @@ export function ReferenceSetup({
       {/* Hidden video element that drives analysis. */}
       <video ref={videoRef} src={uploadedUrl ?? undefined} playsInline muted className="hidden" />
 
-      <h1 className="text-4xl font-bold text-slate-800">Set up your reference movement</h1>
+      <h1 className="text-3xl font-bold text-slate-800 sm:text-4xl">
+        Set up your reference movement
+      </h1>
       <p className="mt-3 text-xl text-slate-600">
         Upload the movement your physiotherapist has approved. It becomes your guide
         during sessions.
       </p>
+
+      {/* Active source indicator: a standard exercise may be in use. */}
+      {activeExercise?.kind === 'standard' && (
+        <Card className="mt-6 max-w-[640px] border-l-4 border-sky-400">
+          <p className="text-lg font-medium text-slate-800">
+            Current guide: {activeExercise.name} (standard exercise)
+          </p>
+          <p className="mt-1 text-base text-slate-500">
+            Uploading your own video below replaces it with a personalised guide.
+          </p>
+          <Button
+            onClick={onBrowseExercises}
+            className="mt-3 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+          >
+            Browse standard exercises
+          </Button>
+        </Card>
+      )}
 
       {reference && step === 'setup' && (
         <Card className="mt-6 max-w-[640px] border-l-4 border-sky-400">
@@ -641,6 +695,14 @@ export function ReferenceSetup({
             <div className="flex justify-between">
               <dt>Shoulder</dt>
               <dd className="font-semibold capitalize">{reference.shoulderSide}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt>Target angle</dt>
+              <dd className="font-semibold">
+                {reference.prescribedTargetDeg > 0
+                  ? `${Math.round(reference.prescribedTargetDeg)}° (from your physio)`
+                  : 'not set'}
+              </dd>
             </div>
             <div className="flex justify-between">
               <dt>Physiotherapist approval</dt>
@@ -765,8 +827,8 @@ export function ReferenceSetup({
       )}
 
       {step === 'review' && review && (
-        <div className="mt-8 flex items-start gap-6">
-          <div className="w-2/3">
+        <div className="mt-8 flex flex-col gap-6 lg:flex-row lg:items-start">
+          <div className="w-full lg:w-2/3">
             <Card>
               <p className="text-base uppercase tracking-wide text-slate-500">
                 Movement video
@@ -794,7 +856,7 @@ export function ReferenceSetup({
               </div>
             </Card>
           </div>
-          <div className="flex w-1/3 flex-col gap-4">
+          <div className="flex w-full flex-col gap-4 lg:w-1/3">
             <Card>
               <p className="text-base uppercase tracking-wide text-slate-500">
                 Reference pose (estimated)
@@ -843,10 +905,44 @@ export function ReferenceSetup({
                   You can re-record after your physiotherapist reviews it.
                 </p>
               )}
+              {/* Optional physio-advised target: HUMAN-ENTERED only — the
+                  app never derives a target from the video (backend
+                  contract). Blank keeps "no target set". */}
+              <div className="mt-5 border-t border-slate-100 pt-4">
+                <label className="flex flex-col gap-1">
+                  <span className="text-lg font-medium text-slate-800">
+                    Target angle — as advised by your physiotherapist (optional)
+                  </span>
+                  <span className="text-base text-slate-500">
+                    Leave blank if your physiotherapist did not give you a target.
+                  </span>
+                  <div className="mt-1 flex items-center gap-2">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={360}
+                      value={targetInput}
+                      onChange={(e) => setTargetInput(e.target.value)}
+                      placeholder="e.g. 120"
+                      className="min-h-[48px] w-32 rounded-xl border border-slate-300 px-4 text-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                    />
+                    <span className="text-lg text-slate-600">degrees</span>
+                  </div>
+                  {targetInput !== '' &&
+                    (!/^\d+$/.test(targetInput.trim()) ||
+                      Number(targetInput.trim()) < 1 ||
+                      Number(targetInput.trim()) > 360) && (
+                      <p className="text-base text-rose-700">
+                        Please enter a whole number between 1 and 360, or leave it blank.
+                      </p>
+                    )}
+                </label>
+              </div>
             </Card>
             <Button
               onClick={handleSave}
-              disabled={saving || review.approved === null}
+              disabled={saving || review.approved === null || !isTargetInputValid()}
               className="w-full bg-sky-700 text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Save reference
@@ -868,6 +964,12 @@ export function ReferenceSetup({
             <p className="mt-2 text-lg text-slate-600">
               Saved angle (estimated):{' '}
               {review ? formatAngle(review.record.referenceAngleDeg) : '-'}
+            </p>
+            <p className="mt-1 text-lg text-slate-600">
+              Target angle:{' '}
+              {review && review.record.prescribedTargetDeg > 0
+                ? `${Math.round(review.record.prescribedTargetDeg)}° (from your physio)`
+                : 'not set — your physio will advise'}
             </p>
             <p className="mt-1 text-lg text-slate-600">
               Physiotherapist approval:{' '}
