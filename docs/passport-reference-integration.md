@@ -8,11 +8,21 @@ Three backend fixes; **two require Abigail's coordination before merging**.
 `PassportSummary.lastStopConditionReported` changed type:
 **`boolean | null`** (was `boolean`).
 
-- `true` / `false` — the **latest reported** stop condition, now retrieved
-  independently of the pain score (post-session check-ins count even
-  though `painBefore` is null; a routine pre-session check-in no longer
-  erases a previously reported post-session stop condition).
+- `true` / `false` — the **latest explicitly answered** stop condition,
+  retrieved independently of the pain score (post-session check-ins count
+  even though `painBefore` is null).
 - `null` — **no stop-condition response has been recorded at all**.
+
+**Verified (PainCheckIn.tsx:15-25, PostSessionCheckIn.tsx:35-41):** both
+screens initialise `stopCondition` as `null` and gate submission on an
+explicit Yes/No answer (`canContinue`/`canSubmit` require non-null). There
+is **no default-false write path** — every stored `stopConditionReported`
+is patient-answered, so a newer pre-session "No" is a genuine explicit
+response and legitimately supersedes an older post-session "Yes". Data-shape
+caveat: a hypothetical legacy document lacking the field (the type has been
+required since introduction, so none should exist) is skipped by the
+`!== undefined` retrieval check — conservative interpretation, never
+treated as an answer.
 
 **Screen change needed (ShareWithPhysio.tsx:142):** the current
 `summary.lastStopConditionReported ? 'Yes' : 'No'` renders null as "No".

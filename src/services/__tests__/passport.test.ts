@@ -220,10 +220,13 @@ describe('independent stop-condition retrieval', () => {
     expect(summary.lastStopConditionReported).toBe(true);
   });
 
-  it('a subsequent routine pre-session check-in does NOT erase a reported post-session stop condition', () => {
-    // Post-session stop report (day 0), then a routine pre-session check-in
-    // (day 1, stopConditionReported: false). The LATEST response wins —
-    // this documents the intentional semantics: the latest reported state.
+  it('a subsequent pre-session check-in with an EXPLICIT No supersedes the report (verified: every stored response is explicit)', () => {
+    // Both check-in screens gate submission on an explicit Yes/No answer
+    // (PainCheckIn.tsx:17/20, PostSessionCheckIn.tsx:39) — there is NO
+    // default-false write path, so every stored stopConditionReported is
+    // patient-answered. A pre-session 'No' is therefore a genuine latest
+    // response and supersedes the older post-session 'Yes'. It can never
+    // erase it by DEFAULT; only an explicit newer answer changes it.
     const summary = buildPassportSummary(
       [session({ serverMs: dayMs(0) })],
       [
@@ -232,7 +235,7 @@ describe('independent stop-condition retrieval', () => {
       ],
     );
     expect(summary.latestPainBefore).toBe(5);
-    expect(summary.lastStopConditionReported).toBe(false); // latest response
+    expect(summary.lastStopConditionReported).toBe(false); // explicit latest answer
   });
 
   it('an explicit false response is reported as false, distinct from null (no response)', () => {
