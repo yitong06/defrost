@@ -628,12 +628,9 @@ export function CameraScreen({
       <div className="mt-4 flex flex-col gap-6 sm:mt-8 lg:flex-row lg:items-start">
         <div className="w-full lg:w-2/3">
           <div className="flex flex-col items-start gap-4 sm:flex-row">
-            {/* Standard demonstration player: beside the camera on large
-                screens only; the interview-driven reminder complements (never
-                replaces) the ghost. On phones the camera must dominate. */}
-            <div className="hidden shrink-0 xl:block">
-              <DemoVideoPlayer src={demoSrc} />
-            </div>
+            {/* The demonstration video lives ONLY in the side panel /
+                below-camera card — never squeezed beside the live camera
+                (it shrank the camera feed; the camera is the session). */}
             <div
               className="relative w-full flex-1 overflow-hidden rounded-2xl bg-slate-900 shadow-sm ring-1 ring-slate-200"
               style={{ aspectRatio: '3 / 4' }}

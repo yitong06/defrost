@@ -20,11 +20,11 @@ interface PageLayoutProps {
  * the account area (guest chip + Sign in, or profile dropdown),
  * full-width content below.
  *
- * Responsive header strategy: the nav NEVER shares the brand row below xl
+ * Responsive header strategy: the nav NEVER shares the brand row below 2xl
  * — squeezed inline it overlapped the brand text and clipped the last
- * items on laptop widths. Below xl (phones, tablets, laptops) the nav is
+ * items on laptop widths. Below 2xl (phones through desktops) the nav is
  * a full-width left-right scroll strip on its own row under the brand,
- * so the logo is never blocked; at xl+ it sits inline, centred.
+ * so the logo is never blocked; at 2xl+ it sits inline, centred.
  */
 export function PageLayout({
   route,
@@ -58,7 +58,7 @@ export function PageLayout({
               brand and account at wide viewports. */}
           <nav
             aria-label="Main navigation"
-            className="hidden min-w-0 flex-1 items-center justify-center gap-1 xl:flex"
+            className="hidden min-w-0 flex-1 items-center justify-center gap-1 2xl:flex"
           >
             {NAV_ITEMS.map((item) => {
               const active = route === item.route;
@@ -78,7 +78,7 @@ export function PageLayout({
               );
             })}
           </nav>
-          <div className="flex-1 xl:hidden" />
+          <div className="flex-1 2xl:hidden" />
           <AccountMenu status={account} loading={accountLoading} disabled={accountDisabled} />
         </div>
         {/* Below xl: full-width left-right scroll strip under the brand
@@ -86,7 +86,7 @@ export function PageLayout({
             by scrolling/swiping (hidden scrollbar, no arrow buttons). */}
         <nav
           aria-label="Main navigation"
-          className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 [scrollbar-width:none] xl:hidden [&::-webkit-scrollbar]:hidden"
+          className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 [scrollbar-width:none] 2xl:hidden [&::-webkit-scrollbar]:hidden"
         >
           {NAV_ITEMS.map((item) => {
             const active = route === item.route;
