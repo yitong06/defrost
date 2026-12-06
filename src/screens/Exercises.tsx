@@ -75,8 +75,8 @@ export function Exercises({
       {/* Active exercise summary. */}
       <Card className="mt-6">
         {activePersonal ? (
-          <div className="flex flex-wrap items-center gap-4">
-            <UserRound className="h-8 w-8 text-sky-700" aria-hidden />
+          <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+            <UserRound className="h-8 w-8 shrink-0 text-sky-700" aria-hidden />
             <div className="min-w-0 flex-1">
               <p className="text-lg font-medium text-slate-800">
                 Current: your own exercise video
@@ -85,19 +85,21 @@ export function Exercises({
                 Your personalised ghost guide is active.
               </p>
             </div>
-            <Button onClick={onStartSession} className="bg-sky-700 text-white hover:bg-sky-800">
-              Start session
-            </Button>
-            <Button
-              onClick={onUsePersonal}
-              className="bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
-            >
-              Manage in My reference
-            </Button>
+            <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
+              <Button onClick={onStartSession} className="bg-sky-700 text-white hover:bg-sky-800">
+                Start session
+              </Button>
+              <Button
+                onClick={onUsePersonal}
+                className="bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+              >
+                Manage in My reference
+              </Button>
+            </div>
           </div>
         ) : activeStandard ? (
-          <div className="flex flex-wrap items-center gap-4">
-            <Play className="h-8 w-8 text-sky-700" aria-hidden />
+          <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+            <Play className="h-8 w-8 shrink-0 text-sky-700" aria-hidden />
             <div className="min-w-0 flex-1">
               <p className="text-lg font-medium text-slate-800">
                 Current: {activeStandard.name} (standard exercise)
@@ -108,17 +110,19 @@ export function Exercises({
                   : 'Loading the guided movement…'}
               </p>
             </div>
-            {standardExercise && (
-              <Button onClick={onStartSession} className="bg-sky-700 text-white hover:bg-sky-800">
-                Start session
+            <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
+              {standardExercise && (
+                <Button onClick={onStartSession} className="bg-sky-700 text-white hover:bg-sky-800">
+                  Start session
+                </Button>
+              )}
+              <Button
+                onClick={onUsePersonal}
+                className="bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+              >
+                Use my own video instead
               </Button>
-            )}
-            <Button
-              onClick={onUsePersonal}
-              className="bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
-            >
-              Use my own video instead
-            </Button>
+            </div>
           </div>
         ) : (
           <p className="text-lg text-slate-700">

@@ -35,6 +35,7 @@ export function PageLayout({
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
+        {/* Top row: brand + account (nav joins on sm+). */}
         <div className="mx-auto flex w-full max-w-6xl items-center gap-2 px-3 py-2 sm:gap-4 sm:px-6 sm:py-3">
           <button
             type="button"
@@ -50,9 +51,10 @@ export function PageLayout({
               </p>
             </div>
           </button>
+          {/* Desktop/tablet nav: inline, centred. */}
           <nav
             aria-label="Main navigation"
-            className="flex min-w-0 flex-1 items-center justify-start gap-1 overflow-x-auto sm:justify-center"
+            className="hidden min-w-0 flex-1 items-center justify-center gap-1 sm:flex"
           >
             {NAV_ITEMS.map((item) => {
               const active = route === item.route;
@@ -61,7 +63,7 @@ export function PageLayout({
                   key={item.route}
                   onClick={() => onNavigate(item.route)}
                   aria-current={active ? 'page' : undefined}
-                  className={`shrink-0 whitespace-nowrap rounded-full px-3 py-2 text-base transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 sm:px-4 sm:py-2.5 ${
+                  className={`shrink-0 whitespace-nowrap rounded-full px-4 py-2.5 text-base transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 ${
                     active
                       ? 'bg-sky-100 font-semibold text-sky-800'
                       : 'text-slate-700 hover:bg-slate-100'
@@ -72,8 +74,33 @@ export function PageLayout({
               );
             })}
           </nav>
+          <div className="flex-1 sm:hidden" />
           <AccountMenu status={account} loading={accountLoading} disabled={accountDisabled} />
         </div>
+        {/* Mobile nav: full-width swipe strip below the brand row. Hidden
+            scrollbar; swipe to reach later items — no arrow buttons. */}
+        <nav
+          aria-label="Main navigation"
+          className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 [scrollbar-width:none] sm:hidden [&::-webkit-scrollbar]:hidden"
+        >
+          {NAV_ITEMS.map((item) => {
+            const active = route === item.route;
+            return (
+              <button
+                key={item.route}
+                onClick={() => onNavigate(item.route)}
+                aria-current={active ? 'page' : undefined}
+                className={`shrink-0 whitespace-nowrap rounded-full px-3 py-2 text-base transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 ${
+                  active
+                    ? 'bg-sky-100 font-semibold text-sky-800'
+                    : 'text-slate-700'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
       </header>
       <main className="flex-1 px-3 py-6 sm:px-6 sm:py-10">
         <div className="mx-auto w-full max-w-6xl">{children}</div>

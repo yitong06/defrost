@@ -112,10 +112,10 @@ export function ShareWithPhysio({ onBack }: ShareWithPhysioProps) {
               }
             />
             <StatRow
-              label="Observed change across recorded days"
+              label="Observed change"
               value={
                 summary.observedChangeDeg === null
-                  ? 'Not enough days recorded yet'
+                  ? 'Not enough days yet'
                   : `${summary.observedChangeDeg > 0 ? '+' : ''}${summary.observedChangeDeg}°`
               }
             />
