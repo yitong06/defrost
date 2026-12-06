@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Info, Play, X } from 'lucide-react';
 import { CameraError, openCamera, type CameraStream } from '../movement/camera';
 import { PoseDetectionEngine } from '../movement/poseDetection';
 import { MovementEngine } from '../movement/sessionObservation';
@@ -143,6 +144,9 @@ export function CameraScreen({
   measurementPolicyRef.current = exerciseMeasurementPolicy(exercise.exerciseId);
   // Whether the animated guide is playing (pause/restart control).
   const [playbackPlaying, setPlaybackPlaying] = useState(true);
+  // Mobile pop-up sheet: null = closed, 'info' = session details,
+  // 'guide' = guide controls (only offered when a sequence exists).
+  const [panelOpen, setPanelOpen] = useState<'info' | 'guide' | null>(null);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   // Camera-freeze hint: frames stopped arriving while the session runs.
   const [freezeWarning, setFreezeWarning] = useState(false);
@@ -587,220 +591,534 @@ export function CameraScreen({
 
   const demoSrc = demoVideoUrl ?? DEFAULT_DEMO_VIDEO;
 
+  // Status line shown on the camera overlay + desktop status card.
+  const statusText = freezeWarning
+    ? 'Your camera seems to have stalled. Please check it is not covered and try pausing, then resuming.'
+    : guidanceMessage
+      ? guidanceMessage
+      : paused
+        ? 'Paused'
+        : guidanceReady
+          ? 'Tracking'
+          : 'Getting ready…';
+  const statusTone = freezeWarning
+    ? 'text-amber-300'
+    : guidanceMessage
+      ? 'text-amber-300'
+      : paused
+        ? 'text-amber-300'
+        : guidanceReady
+          ? 'text-emerald-300'
+          : 'text-slate-300';
+
   return (
     <div>
-      <h1 className="text-3xl font-bold text-slate-800 sm:text-4xl">Your session</h1>
-      <div className="mt-4 flex flex-col gap-6 sm:mt-8 lg:flex-row lg:items-start">
-        <div className="w-full lg:w-2/3">
-          <div className="flex flex-col items-start gap-4 sm:flex-row">
-            {/* Small standard exercise demonstration: complements (never
-                replaces) the personalised ghost — interview-driven. On
-                phones it stacks above the camera at full width. */}
-            <div className="w-full shrink-0 sm:w-[240px]">
-              <DemoVideoPlayer src={demoSrc} />
+      {/* ---------- MOBILE: fullscreen camera session ---------- */}
+      <div className="lg:hidden">
+        <div
+          className="relative w-full overflow-hidden rounded-2xl bg-slate-900 shadow-sm ring-1 ring-slate-200"
+          style={{ aspectRatio: '3 / 4' }}
+        >
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            className="absolute inset-0 h-full w-full object-cover"
+            style={{ transform: 'scaleX(-1)' }}
+          />
+          <canvas
+            ref={canvasRef}
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+          {loading && (
+            <div className="absolute inset-0 flex items-center justify-center bg-slate-900/80">
+              <p className="text-xl text-white">Getting your camera ready…</p>
             </div>
-            <div
-              className="relative w-full flex-1 overflow-hidden rounded-2xl bg-slate-900 shadow-sm ring-1 ring-slate-200"
-              style={aspectRatio ? { aspectRatio: String(aspectRatio) } : undefined}
-            >
-              <video
-                ref={videoRef}
-                playsInline
-                muted
-                className="absolute inset-0 h-full w-full object-contain"
-                style={{ transform: 'scaleX(-1)' }}
-              />
-              <canvas
-                ref={canvasRef}
-                className="absolute inset-0 h-full w-full object-contain"
-              />
-              {loading && (
-                <div className="absolute inset-0 flex items-center justify-center bg-slate-900/80">
-                  <p className="text-xl text-white">Getting your camera ready…</p>
-                </div>
-              )}
-              {paused && (
-                <div className="absolute inset-x-0 top-4 flex justify-center">
-                  <span className="rounded-full bg-amber-500/90 px-4 py-1 text-lg font-medium text-white">
-                    Paused
-                  </span>
-                </div>
-              )}
+          )}
+          {paused && (
+            <div className="absolute inset-x-0 top-3 flex justify-center">
+              <span className="rounded-full bg-amber-600/90 px-4 py-1 text-base font-medium text-white">
+                Paused
+              </span>
             </div>
-          </div>
-          <p className="mt-3 text-base text-slate-500">
-            Your video stays on your device and is never uploaded.
-          </p>
-          {!reference && (
-            <Card className="mt-4 border-l-4 border-amber-400">
-              <p className="text-lg text-slate-700">
-                No reference yet — your ghost guide and Baseline/Target appear after
-                you record one.
-              </p>
-              <Button
-                onClick={onSetUpReference}
-                className="mt-3 bg-sky-700 text-white hover:bg-sky-800"
+          )}
+          {/* Status pill, top of the video. */}
+          {!loading && (
+            <div className="absolute inset-x-3 top-3 flex justify-center">
+              <span
+                className={`max-w-full truncate rounded-full bg-slate-900/70 px-4 py-1.5 text-base font-medium ${statusTone}`}
+                role="status"
               >
-                Set up reference
-              </Button>
-            </Card>
+                {statusText}
+              </span>
+            </div>
           )}
-          <div className="mt-4 flex flex-wrap gap-3">
-            <Button
-              onClick={handleTogglePause}
-              className="min-w-[140px] flex-1 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
-            >
-              {paused ? 'Resume session' : 'Pause session'}
-            </Button>
-            <Button
-              onClick={handleStopSession}
-              className="min-w-[140px] flex-1 bg-rose-600 text-white hover:bg-rose-700"
-            >
-              Stop session
-            </Button>
-            <Button
-              onClick={handlePainStop}
-              className="min-w-[140px] flex-1 bg-amber-500 text-white hover:bg-amber-600"
-            >
-              Pain — stop now
-            </Button>
-          </div>
+          {/* Controls: compact overlay buttons at the bottom of the video. */}
+          {!loading && (
+            <div className="absolute inset-x-3 bottom-3 flex gap-2">
+              <button
+                type="button"
+                onClick={handleTogglePause}
+                className="min-h-[48px] flex-1 rounded-xl bg-white/90 px-3 text-base font-medium text-slate-900 backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                {paused ? 'Resume' : 'Pause'}
+              </button>
+              <button
+                type="button"
+                onClick={handleStopSession}
+                className="min-h-[48px] flex-1 rounded-xl bg-rose-600/90 px-3 text-base font-medium text-white backdrop-blur transition-colors hover:bg-rose-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+              >
+                Stop
+              </button>
+              <button
+                type="button"
+                onClick={handlePainStop}
+                className="min-h-[48px] flex-1 rounded-xl bg-amber-500/90 px-3 text-base font-medium text-slate-900 backdrop-blur transition-colors hover:bg-amber-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+              >
+                Pain — stop
+              </button>
+            </div>
+          )}
         </div>
-        <div className="flex w-full flex-col gap-4 lg:w-1/3">
+
+        {/* Slim live bar + pop-up triggers below the video. */}
+        <div className="mt-3 flex items-center gap-2">
           {measurementPolicy.displayAngle ? (
-            <>
-              <Card>
-                <p className="text-base uppercase tracking-wide text-slate-500">Baseline</p>
-                <p className="mt-1 text-3xl font-semibold text-slate-800">{baselineLabel}</p>
-                <p className="text-base text-slate-500">{baselineSubLabel}</p>
-              </Card>
-              <Card>
-                <p className="text-base uppercase tracking-wide text-slate-500">Target</p>
-                <p className="mt-1 text-3xl font-semibold text-slate-800">{targetLabel}</p>
-                <p className="text-base text-slate-500">{targetSubLabel}</p>
-              </Card>
-            </>
+            <div className="flex min-h-[56px] flex-1 items-center justify-between rounded-xl bg-white px-4 py-2 shadow-sm ring-1 ring-slate-200">
+              <div>
+                <p className="text-sm uppercase tracking-wide text-slate-500">Current</p>
+                <p className="text-2xl font-semibold text-sky-700">
+                  {formatAngle(angleFresh ? currentAngle : null)}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-sm uppercase tracking-wide text-slate-500">Target</p>
+                <p className="text-2xl font-semibold text-slate-800">{targetLabel}</p>
+              </div>
+            </div>
           ) : (
-            <Card>
-              <p className="text-base uppercase tracking-wide text-slate-500">
-                {exercise.name}
-              </p>
-              <p className="mt-1 text-lg text-slate-600">
-                Live tracking, session duration and pain monitoring are active. Angle
-                measurement is not part of this exercise.
-              </p>
-            </Card>
+            <div className="flex min-h-[56px] flex-1 items-center rounded-xl bg-white px-4 py-2 shadow-sm ring-1 ring-slate-200">
+              <p className="text-base text-slate-700">{exercise.name} — live tracking</p>
+            </div>
           )}
-          <Card>
-            <p className="text-base uppercase tracking-wide text-slate-500">Current</p>
-            <p className="mt-1 text-3xl font-semibold text-sky-700">
-              {formatAngle(angleFresh ? currentAngle : null)}
-            </p>
-            <p className="text-base text-slate-500">
-              {angleFresh ? 'estimated' : 'updating…'}
-            </p>
-          </Card>
-          <Card className="min-h-[72px]">
-            {freezeWarning ? (
-              <p className="text-lg text-amber-700">
-                Your camera seems to have stalled. Please check it is not covered and
-                try pausing, then resuming.
-              </p>
-            ) : guidanceMessage ? (
-              <p className="text-lg text-amber-700">{guidanceMessage}</p>
-            ) : paused ? (
-              <p className="text-lg text-amber-700">Paused</p>
-            ) : guidanceReady ? (
-              <p className="text-lg text-emerald-700">Tracking</p>
-            ) : (
-              <p className="text-lg text-slate-500">Getting ready…</p>
-            )}
-          </Card>
-          <Card>
-            <label className="flex min-h-[44px] items-center gap-3 text-lg text-slate-700">
-              <input
-                type="checkbox"
-                checked={voiceEnabled}
-                onChange={(e) => {
-                  setVoiceEnabled(e.target.checked);
-                  if (!e.target.checked) voice.stop();
-                }}
-                className="h-5 w-5 accent-sky-700"
-              />
-              Voice guidance
-            </label>
-          </Card>
+          <button
+            type="button"
+            onClick={() => setPanelOpen('info')}
+            aria-label="Open session details"
+            className="flex h-[56px] w-[56px] shrink-0 items-center justify-center rounded-xl bg-sky-700 text-white shadow-sm transition-colors hover:bg-sky-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+          >
+            <Info className="h-6 w-6" aria-hidden />
+          </button>
           {sequence && (
-            <Card>
-              <p className="text-lg font-medium text-slate-800">Your guide</p>
-              <p className="mt-1 text-base text-slate-500">
-                The green outline on your camera follows your recorded movement. Follow
-                along at your own comfortable pace.
-              </p>
-              <div className="mt-3 flex gap-3">
-                {playbackPlaying ? (
-                  <Button
-                    onClick={() => {
-                      guideWantedRef.current = false;
-                      seqPlayerRef.current?.pause();
-                      setPlaybackPlaying(false);
-                    }}
-                    className="flex-1 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
-                  >
-                    Pause guide
-                  </Button>
-                ) : (
-                  <Button
-                    onClick={() => {
-                      guideWantedRef.current = true;
-                      seqPlayerRef.current?.play();
-                      setPlaybackPlaying(true);
-                    }}
-                    className="flex-1 bg-sky-700 text-white hover:bg-sky-800"
-                  >
-                    Play guide
-                  </Button>
-                )}
-                <Button
-                  onClick={() => {
+            <button
+              type="button"
+              onClick={() => setPanelOpen('guide')}
+              aria-label="Open guide controls"
+              className="flex h-[56px] w-[56px] shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm transition-colors hover:bg-emerald-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            >
+              <Play className="h-6 w-6" aria-hidden />
+            </button>
+          )}
+        </div>
+
+        {/* Pop-up sheet (bottom sheet style). */}
+        {panelOpen && (
+          <div
+            className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/50 p-3"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Session details"
+            onClick={() => setPanelOpen(null)}
+          >
+            <div
+              className="max-h-[75vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-xl font-semibold text-slate-800">
+                  {panelOpen === 'info' ? 'Session details' : 'Your guide'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setPanelOpen(null)}
+                  aria-label="Close"
+                  className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                >
+                  <X className="h-5 w-5" aria-hidden />
+                </button>
+              </div>
+              {panelOpen === 'info' ? (
+                <SessionInfoContent
+                  measurementPolicy={measurementPolicy}
+                  exerciseName={exercise.name}
+                  baselineLabel={baselineLabel}
+                  baselineSubLabel={baselineSubLabel}
+                  targetLabel={targetLabel}
+                  targetSubLabel={targetSubLabel}
+                  currentLabel={formatAngle(angleFresh ? currentAngle : null)}
+                  angleFresh={angleFresh}
+                  voiceEnabled={voiceEnabled}
+                  setVoiceEnabled={(v) => {
+                    setVoiceEnabled(v);
+                    if (!v) voice.stop();
+                  }}
+                  referenceVideoUrl={referenceVideoUrl}
+                  reference={reference}
+                  replayVideoRef={replayVideoRef}
+                />
+              ) : (
+                <GuideControlsContent
+                  playbackPlaying={playbackPlaying}
+                  onToggle={() => {
+                    guideWantedRef.current = !guideWantedRef.current;
+                    if (guideWantedRef.current) seqPlayerRef.current?.play();
+                    else seqPlayerRef.current?.pause();
+                    setPlaybackPlaying(guideWantedRef.current);
+                  }}
+                  onRestart={() => {
                     guideWantedRef.current = true;
                     seqPlayerRef.current?.restart();
                     setPlaybackPlaying(true);
                   }}
-                  className="flex-1 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
-                >
-                  Restart
-                </Button>
+                />
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ---------- DESKTOP/TABLET (lg+): unchanged two-column layout ---------- */}
+      <div className="hidden lg:block">
+        <h1 className="text-4xl font-bold text-slate-800">Your session</h1>
+        <div className="mt-8 flex items-start gap-6">
+          <div className="w-2/3">
+            <div className="flex items-start gap-4">
+              {/* Small standard exercise demonstration: complements (never
+                  replaces) the personalised ghost — interview-driven. */}
+              <div className="hidden shrink-0 xl:block">
+                <DemoVideoPlayer src={demoSrc} />
               </div>
-            </Card>
-          )}
-          {referenceVideoUrl ? (
+              <div
+                className="relative w-full flex-1 overflow-hidden rounded-2xl bg-slate-900 shadow-sm ring-1 ring-slate-200"
+                style={aspectRatio ? { aspectRatio: String(aspectRatio) } : undefined}
+              >
+                <video
+                  ref={videoRef}
+                  playsInline
+                  muted
+                  className="absolute inset-0 h-full w-full object-contain"
+                  style={{ transform: 'scaleX(-1)' }}
+                />
+                <canvas
+                  ref={canvasRef}
+                  className="absolute inset-0 h-full w-full object-contain"
+                />
+                {loading && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-slate-900/80">
+                    <p className="text-xl text-white">Getting your camera ready…</p>
+                  </div>
+                )}
+                {paused && (
+                  <div className="absolute inset-x-0 top-4 flex justify-center">
+                    <span className="rounded-full bg-amber-500/90 px-4 py-1 text-lg font-medium text-white">
+                      Paused
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+            <p className="mt-3 text-base text-slate-500">
+              Your video stays on your device and is never uploaded.
+            </p>
+            {!reference && (
+              <Card className="mt-4 border-l-4 border-amber-400">
+                <p className="text-lg text-slate-700">
+                  No reference yet — your ghost guide and Baseline/Target appear after
+                  you record one.
+                </p>
+                <Button
+                  onClick={onSetUpReference}
+                  className="mt-3 bg-sky-700 text-white hover:bg-sky-800"
+                >
+                  Set up reference
+                </Button>
+              </Card>
+            )}
+            <div className="mt-4 flex flex-wrap gap-3">
+              <Button
+                onClick={handleTogglePause}
+                className="min-w-[140px] flex-1 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+              >
+                {paused ? 'Resume session' : 'Pause session'}
+              </Button>
+              <Button
+                onClick={handleStopSession}
+                className="min-w-[140px] flex-1 bg-rose-600 text-white hover:bg-rose-700"
+              >
+                Stop session
+              </Button>
+              <Button
+                onClick={handlePainStop}
+                className="min-w-[140px] flex-1 bg-amber-500 text-white hover:bg-amber-600"
+              >
+                Pain — stop now
+              </Button>
+            </div>
+          </div>
+          <div className="flex w-1/3 flex-col gap-4">
+            {measurementPolicy.displayAngle ? (
+              <>
+                <Card>
+                  <p className="text-base uppercase tracking-wide text-slate-500">Baseline</p>
+                  <p className="mt-1 text-3xl font-semibold text-slate-800">{baselineLabel}</p>
+                  <p className="text-base text-slate-500">{baselineSubLabel}</p>
+                </Card>
+                <Card>
+                  <p className="text-base uppercase tracking-wide text-slate-500">Target</p>
+                  <p className="mt-1 text-3xl font-semibold text-slate-800">{targetLabel}</p>
+                  <p className="text-base text-slate-500">{targetSubLabel}</p>
+                </Card>
+              </>
+            ) : (
+              <Card>
+                <p className="text-base uppercase tracking-wide text-slate-500">
+                  {exercise.name}
+                </p>
+                <p className="mt-1 text-lg text-slate-600">
+                  Live tracking, session duration and pain monitoring are active. Angle
+                  measurement is not part of this exercise.
+                </p>
+              </Card>
+            )}
             <Card>
-              <p className="text-lg font-medium text-slate-800">
-                Watch your movement
+              <p className="text-base uppercase tracking-wide text-slate-500">Current</p>
+              <p className="mt-1 text-3xl font-semibold text-sky-700">
+                {formatAngle(angleFresh ? currentAngle : null)}
               </p>
-              <p className="mt-1 text-base text-slate-500">
-                The movement your physiotherapist approved. Follow along at your own
-                comfortable pace.
-              </p>
-              <video
-                ref={replayVideoRef}
-                src={referenceVideoUrl}
-                controls
-                playsInline
-                muted
-                className="mt-3 w-full rounded-xl bg-slate-900"
-              />
-            </Card>
-          ) : reference ? (
-            <Card>
               <p className="text-base text-slate-500">
-                Your saved reference is still shown as an outline. To also see the
-                movement video during sessions, upload it again from “My reference”.
+                {angleFresh ? 'estimated' : 'updating…'}
               </p>
             </Card>
-          ) : null}
+            <Card className="min-h-[72px]">
+              <p className={`text-lg ${statusTone.replace('300', '700')}`}>{statusText}</p>
+            </Card>
+            <Card>
+              <label className="flex min-h-[44px] items-center gap-3 text-lg text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={voiceEnabled}
+                  onChange={(e) => {
+                    setVoiceEnabled(e.target.checked);
+                    if (!e.target.checked) voice.stop();
+                  }}
+                  className="h-5 w-5 accent-sky-700"
+                />
+                Voice guidance
+              </label>
+            </Card>
+            {sequence && (
+              <Card>
+                <p className="text-lg font-medium text-slate-800">Your guide</p>
+                <p className="mt-1 text-base text-slate-500">
+                  The green outline on your camera follows your recorded movement. Follow
+                  along at your own comfortable pace.
+                </p>
+                <div className="mt-3 flex gap-3">
+                  {playbackPlaying ? (
+                    <Button
+                      onClick={() => {
+                        guideWantedRef.current = false;
+                        seqPlayerRef.current?.pause();
+                        setPlaybackPlaying(false);
+                      }}
+                      className="flex-1 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+                    >
+                      Pause guide
+                    </Button>
+                  ) : (
+                    <Button
+                      onClick={() => {
+                        guideWantedRef.current = true;
+                        seqPlayerRef.current?.play();
+                        setPlaybackPlaying(true);
+                      }}
+                      className="flex-1 bg-sky-700 text-white hover:bg-sky-800"
+                    >
+                      Play guide
+                    </Button>
+                  )}
+                  <Button
+                    onClick={() => {
+                      guideWantedRef.current = true;
+                      seqPlayerRef.current?.restart();
+                      setPlaybackPlaying(true);
+                    }}
+                    className="flex-1 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+                  >
+                    Restart
+                  </Button>
+                </div>
+              </Card>
+            )}
+            {referenceVideoUrl ? (
+              <Card>
+                <p className="text-lg font-medium text-slate-800">
+                  Watch your movement
+                </p>
+                <p className="mt-1 text-base text-slate-500">
+                  The movement your physiotherapist approved. Follow along at your own
+                  comfortable pace.
+                </p>
+                <video
+                  ref={replayVideoRef}
+                  src={referenceVideoUrl}
+                  controls
+                  playsInline
+                  muted
+                  className="mt-3 w-full rounded-xl bg-slate-900"
+                />
+              </Card>
+            ) : reference ? (
+              <Card>
+                <p className="text-base text-slate-500">
+                  Your saved reference is still shown as an outline. To also see the
+                  movement video during sessions, upload it again from “My reference”.
+                </p>
+              </Card>
+            ) : null}
+          </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Shared content for the mobile info sheet. */
+function SessionInfoContent({
+  measurementPolicy,
+  exerciseName,
+  baselineLabel,
+  baselineSubLabel,
+  targetLabel,
+  targetSubLabel,
+  currentLabel,
+  angleFresh,
+  voiceEnabled,
+  setVoiceEnabled,
+  referenceVideoUrl,
+  reference,
+  replayVideoRef,
+}: {
+  measurementPolicy: { displayAngle: boolean };
+  exerciseName: string;
+  baselineLabel: string;
+  baselineSubLabel: string;
+  targetLabel: string;
+  targetSubLabel: string;
+  currentLabel: string;
+  angleFresh: boolean;
+  voiceEnabled: boolean;
+  setVoiceEnabled: (v: boolean) => void;
+  referenceVideoUrl: string | null;
+  reference: ReferencePoseRecord | null;
+  replayVideoRef: React.RefObject<HTMLVideoElement | null>;
+}) {
+  return (
+    <div className="flex flex-col gap-4">
+      {measurementPolicy.displayAngle ? (
+        <>
+          <div className="rounded-xl bg-slate-50 p-4">
+            <p className="text-base uppercase tracking-wide text-slate-500">Current</p>
+            <p className="mt-1 text-3xl font-semibold text-sky-700">{currentLabel}</p>
+            <p className="text-base text-slate-500">{angleFresh ? 'estimated' : 'updating…'}</p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-4">
+            <p className="text-base uppercase tracking-wide text-slate-500">Baseline</p>
+            <p className="mt-1 text-2xl font-semibold text-slate-800">{baselineLabel}</p>
+            <p className="text-base text-slate-500">{baselineSubLabel}</p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-4">
+            <p className="text-base uppercase tracking-wide text-slate-500">Target</p>
+            <p className="mt-1 text-2xl font-semibold text-slate-800">{targetLabel}</p>
+            <p className="text-base text-slate-500">{targetSubLabel}</p>
+          </div>
+        </>
+      ) : (
+        <div className="rounded-xl bg-slate-50 p-4">
+          <p className="text-lg font-medium text-slate-800">{exerciseName}</p>
+          <p className="mt-1 text-base text-slate-600">
+            Live tracking, session duration and pain monitoring are active. Angle
+            measurement is not part of this exercise.
+          </p>
+        </div>
+      )}
+      <label className="flex min-h-[44px] items-center gap-3 text-lg text-slate-700">
+        <input
+          type="checkbox"
+          checked={voiceEnabled}
+          onChange={(e) => setVoiceEnabled(e.target.checked)}
+          className="h-5 w-5 accent-sky-700"
+        />
+        Voice guidance
+      </label>
+      <p className="text-base text-slate-500">
+        Your video stays on your device and is never uploaded.
+      </p>
+      {referenceVideoUrl ? (
+        <div>
+          <p className="text-lg font-medium text-slate-800">Watch your movement</p>
+          <video
+            ref={replayVideoRef}
+            src={referenceVideoUrl}
+            controls
+            playsInline
+            muted
+            className="mt-2 w-full rounded-xl bg-slate-900"
+          />
+        </div>
+      ) : reference ? (
+        <p className="text-base text-slate-500">
+          Your saved reference is still shown as an outline. To also see the movement
+          video during sessions, upload it again from “My reference”.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Shared content for the mobile guide sheet. */
+function GuideControlsContent({
+  playbackPlaying,
+  onToggle,
+  onRestart,
+}: {
+  playbackPlaying: boolean;
+  onToggle: () => void;
+  onRestart: () => void;
+}) {
+  return (
+    <div>
+      <p className="text-base text-slate-600">
+        The green outline on your camera follows your recorded movement. Follow along at
+        your own comfortable pace.
+      </p>
+      <div className="mt-4 flex gap-3">
+        <Button
+          onClick={onToggle}
+          className={`flex-1 ${
+            playbackPlaying
+              ? 'bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100'
+              : 'bg-sky-700 text-white hover:bg-sky-800'
+          }`}
+        >
+          {playbackPlaying ? 'Pause guide' : 'Play guide'}
+        </Button>
+        <Button
+          onClick={onRestart}
+          className="flex-1 bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+        >
+          Restart
+        </Button>
       </div>
     </div>
   );
