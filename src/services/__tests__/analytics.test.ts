@@ -375,3 +375,61 @@ describe('calendar month boundaries', () => {
     expect(stats.firstSessionDay).toBe('2026-11-29');
   });
 });
+
+describe('assessment-aware target mapping (legacy compat)', () => {
+  function sessionWith(
+    overrides: Partial<WithServerTime<SessionSummaryRecord>> & { serverMs: number },
+  ): WithServerTime<SessionSummaryRecord> {
+    const { serverMs, ...rest } = overrides;
+    return {
+      sessionId: 's',
+      shoulderSide: 'right',
+      maxMeasuredAngleDeg: 90,
+      baselineAngle: 70,
+      prescribedTargetDeg: 0,
+      pauseCount: 0,
+      wasStoppedEarly: false,
+      startedAt: serverMs,
+      endedAt: serverMs + 60_000,
+      durationSec: 60,
+      validFrameRatio: 0.9,
+      serverTimestamp: ts(serverMs),
+      ...rest,
+    } as WithServerTime<SessionSummaryRecord>;
+  }
+
+  it('legacy 0-sentinel sessions yield a NULL target, never 0°', () => {
+    const trend = buildDailyAngleTrend([
+      sessionWith({ serverMs: dayMs(0), prescribedTargetDeg: 0 }),
+    ]);
+    expect(trend[0]?.prescribedTargetDeg).toBeNull();
+  });
+
+  it('legacy POSITIVE targets pass through as HISTORICAL reference values — never labelled as confirmed prescriptions', () => {
+    // A positive legacy value is shown (it was human-entered at reference
+    // time), but this is the reference record, distinct from a confirmed
+    // assessment snapshot: sessions WITH assessedTargetDeg override it.
+    const legacyOnly = buildDailyAngleTrend([
+      sessionWith({ serverMs: dayMs(0), prescribedTargetDeg: 110 }),
+    ]);
+    expect(legacyOnly[0]?.prescribedTargetDeg).toBe(110);
+
+    // An assessment snapshot (even null) TAKES PRECEDENCE over the legacy
+    // value — an explicitly-null assessment is never substituted.
+    const withNullAssessment = buildDailyAngleTrend([
+      sessionWith({ serverMs: dayMs(0), prescribedTargetDeg: 110, assessedTargetDeg: null }),
+    ]);
+    expect(withNullAssessment[0]?.prescribedTargetDeg).toBeNull();
+  });
+
+  it('sessions of a DIFFERENT exercise are excluded by the filter', () => {
+    const sessions = [
+      sessionWith({ serverMs: dayMs(0), exerciseId: 'shoulder-movement' }),
+      sessionWith({ serverMs: dayMs(1), exerciseId: 'pendulum-swing' }),
+    ];
+    const filtered = buildDailyAngleTrend(sessions, { exerciseId: 'shoulder-movement' });
+    expect(filtered).toHaveLength(1);
+    // Without a filter, both join (legacy mixing allowed only when no identity is asserted).
+    expect(buildDailyAngleTrend(sessions)).toHaveLength(2);
+  });
+});

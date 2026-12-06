@@ -16,7 +16,14 @@ export type WithServerTime<T> = T & { serverTimestamp: Timestamp | null };
 export interface DailyAnglePoint {
   day: string; // YYYY-MM-DD (device-local date of the session)
   maxMeasuredAngleDeg: number; // best reach that day; null-angle sessions excluded
-  prescribedTargetDeg: number; // target snapshot from that day's best session
+  /**
+   * Target snapshot from that day's best session, null when no target was
+   * advised. The legacy numeric 0 sentinel ("no target") maps to null so
+   * charts never show a prescribed 0-degree target. Automatically generated
+   * historical values are never presented as confirmed targets: the
+   * assessed snapshot (assessedTargetDeg) is preferred when present.
+   */
+  prescribedTargetDeg: number | null;
 }
 
 export interface DailyPainPoint {
@@ -84,11 +91,40 @@ function dayKeyOf(
 // Angle trend — one point per active day (the day's best valid reach).
 // ---------------------------------------------------------------------------
 
+export interface TrendFilter {
+  /** Restrict to one exercise's history (prevents mixing incompatible
+   * measurements). Undefined = legacy/unknown identity. */
+  exerciseId?: string;
+  /** Restrict to one shoulder side. */
+  shoulderSide?: 'left' | 'right';
+}
+
+/**
+ * Effective target snapshot for a session: the independent assessment's
+ * snapshot when present; otherwise the legacy reference value ONLY when it
+ * is a real (> 0) physiotherapist-entered number. The legacy 0 sentinel and
+ * missing assessments both yield null — never a "prescribed 0° target", and
+ * automatically generated values are never presented as confirmed.
+ */
+function effectiveTargetDeg(
+  s: WithServerTime<SessionSummaryRecord>,
+): number | null {
+  if (s.assessedTargetDeg !== undefined) return s.assessedTargetDeg;
+  // Legacy: only a positive value is a real human-entered target.
+  return s.prescribedTargetDeg > 0 ? s.prescribedTargetDeg : null;
+}
+
 export function buildDailyAngleTrend(
   sessions: WithServerTime<SessionSummaryRecord>[],
+  filter: TrendFilter = {},
 ): DailyAnglePoint[] {
   const bestByDay = new Map<string, DailyAnglePoint>();
   for (const s of sessions) {
+    // Exercise identity isolation: sessions of OTHER exercises are excluded;
+    // legacy sessions (no exerciseId) only join when no filter is set, so
+    // unknown historical identities stay separate unless explicitly mixed.
+    if (filter.exerciseId !== undefined && s.exerciseId !== filter.exerciseId) continue;
+    if (filter.shoulderSide !== undefined && s.shoulderSide !== filter.shoulderSide) continue;
     if (s.maxMeasuredAngleDeg === null) continue; // never invent values
     const day = dayKeyOf(s);
     if (day === null) continue; // invalid timestamp — never corrupt the trend
@@ -97,7 +133,7 @@ export function buildDailyAngleTrend(
       bestByDay.set(day, {
         day,
         maxMeasuredAngleDeg: s.maxMeasuredAngleDeg,
-        prescribedTargetDeg: s.prescribedTargetDeg,
+        prescribedTargetDeg: effectiveTargetDeg(s),
       });
     }
   }

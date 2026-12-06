@@ -1,6 +1,8 @@
 import { parseReference, serialiseReference } from '../movement/referenceRecording';
 import type { DataApi, PainEntry, SessionSummaryEntry } from '../types/ui';
-import type { ReferencePoseRecord } from '../movement/types';
+import type { ReferencePoseRecord, ShoulderSide } from '../movement/types';
+import type { PatientAssessment } from '../services/assessment';
+import type { ReferenceBundle } from '../services/referencePersistence';
 
 const sampleEntries: PainEntry[] = [
   { timestamp: Date.parse('2026-11-30T09:15:00'), painBefore: 6, stopConditionReported: false },
@@ -10,10 +12,35 @@ const sampleEntries: PainEntry[] = [
 
 const REFERENCE_STORAGE_KEY = 'defrost-active-reference-pose';
 const SESSIONS_STORAGE_KEY = 'defrost-session-summaries';
+const ASSESSMENTS_STORAGE_KEY = 'defrost-patient-assessments';
+const SEQUENCE_STORAGE_KEY = 'defrost-active-movement-sequence';
+
+function assessmentDocId(exerciseId: string, side: ShoulderSide): string {
+  return `${exerciseId}:${side}`;
+}
+
+function readStoredAssessments(): Record<string, PatientAssessment> {
+  try {
+    const json = window.localStorage.getItem(ASSESSMENTS_STORAGE_KEY);
+    if (!json) return {};
+    const parsed: unknown = JSON.parse(json);
+    return typeof parsed === 'object' && parsed !== null
+      ? (parsed as Record<string, PatientAssessment>)
+      : {};
+  } catch {
+    return {};
+  }
+}
 
 export function createMockDataApi(): DataApi {
   const entries: PainEntry[] = [...sampleEntries];
   const sessions: SessionSummaryEntry[] = readStoredSessions();
+  const assessments: Record<string, PatientAssessment> = readStoredAssessments();
+
+  function persistAssessments(): void {
+    window.localStorage.setItem(ASSESSMENTS_STORAGE_KEY, JSON.stringify(assessments));
+  }
+
   return {
     async savePainEntry(entry: PainEntry): Promise<void> {
       entries.push(entry);
@@ -47,6 +74,71 @@ export function createMockDataApi(): DataApi {
     },
     async listSessionSummaries(): Promise<SessionSummaryEntry[]> {
       return [...sessions].sort((a, b) => b.timestamp - a.timestamp);
+    },
+
+    async getAssessment(exerciseId, shoulderSide): Promise<PatientAssessment | null> {
+      return assessments[assessmentDocId(exerciseId, shoulderSide)] ?? null;
+    },
+
+    async establishBaseline(exerciseId, shoulderSide, measuredAngleDeg): Promise<PatientAssessment> {
+      const key = assessmentDocId(exerciseId, shoulderSide);
+      const existing = assessments[key];
+      if (existing && existing.baselineAngleDeg !== null) {
+        return existing; // established ONCE — idempotent, like the service
+      }
+      const now = Date.now();
+      const updated: PatientAssessment = existing
+        ? { ...existing, baselineAngleDeg: measuredAngleDeg, establishedAt: now, updatedAt: now }
+        : {
+            exerciseId,
+            shoulderSide,
+            baselineAngleDeg: measuredAngleDeg,
+            establishedAt: now,
+            prescribedTargetDeg: null,
+            updatedAt: now,
+          };
+      assessments[key] = updated;
+      persistAssessments();
+      return updated;
+    },
+
+    async setPrescribedTarget(exerciseId, shoulderSide, targetDeg): Promise<PatientAssessment> {
+      const key = assessmentDocId(exerciseId, shoulderSide);
+      const existing = assessments[key];
+      const now = Date.now();
+      const updated: PatientAssessment = existing
+        ? { ...existing, prescribedTargetDeg: targetDeg, updatedAt: now }
+        : {
+            exerciseId,
+            shoulderSide,
+            baselineAngleDeg: null,
+            establishedAt: null,
+            prescribedTargetDeg: targetDeg,
+            updatedAt: now,
+          };
+      assessments[key] = updated;
+      persistAssessments();
+      return updated;
+    },
+
+    async deleteAssessment(exerciseId, shoulderSide): Promise<void> {
+      delete assessments[assessmentDocId(exerciseId, shoulderSide)];
+      persistAssessments();
+    },
+
+    async saveReferenceBundle(bundle: ReferenceBundle): Promise<void> {
+      // Mirror of the backend's atomic semantics for local development.
+      window.localStorage.setItem(REFERENCE_STORAGE_KEY, serialiseReference(bundle.static));
+      if (bundle.sequence !== null) {
+        window.localStorage.setItem(SEQUENCE_STORAGE_KEY, JSON.stringify(bundle.sequence));
+      } else {
+        window.localStorage.removeItem(SEQUENCE_STORAGE_KEY);
+      }
+    },
+
+    async deleteReferenceBundle(): Promise<void> {
+      window.localStorage.removeItem(REFERENCE_STORAGE_KEY);
+      window.localStorage.removeItem(SEQUENCE_STORAGE_KEY);
     },
   };
 }

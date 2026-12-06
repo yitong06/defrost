@@ -18,8 +18,16 @@ import {
 export interface PassportSummary {
   generatedAt: string; // ISO date of generation (device-local)
   shoulderSide: string;
+  exerciseId: string | null; // exercise identity of the summarised history
   baselineAngleDeg: number | null; // initial recorded ability
   prescribedTargetDeg: number | null; // human-entered, professional instruction
+  /**
+   * Where the reported baseline/target came from: 'assessment' (confirmed,
+   * independent) or 'legacy-reference' (a HISTORICAL reference-record value —
+   * never to be labelled or presented as a confirmed physiotherapist-
+   * prescribed target). null alongside null values.
+   */
+  angleValueSource: 'assessment' | 'legacy-reference' | null;
   latestMaxAngleDeg: number | null; // best reach on the most recent active day
   observedChangeDeg: number | null; // latest active day vs first active day
   totalSessions: number;
@@ -35,18 +43,53 @@ export function buildPassportSummary(
   sessions: WithServerTime<SessionSummaryRecord>[],
   diary: WithServerTime<PainDiaryEntry>[],
 ): PassportSummary {
-  const trend = buildDailyAngleTrend(sessions);
+  // Exercise identity isolation: unknown historical identities stay separate
+  // (legacy sessions have no exerciseId; new sessions carry one). When the
+  // newest session identifies its exercise, ONLY that exercise's history is
+  // summarised; otherwise legacy values pass through unchanged.
+  const identified = sessions.find((s) => s.exerciseId !== undefined);
+  const filter = identified?.exerciseId !== undefined
+    ? { exerciseId: identified.exerciseId }
+    : undefined;
+  const scoped = filter
+    ? sessions.filter((s) => s.exerciseId === filter.exerciseId)
+    : sessions;
+  const trend = buildDailyAngleTrend(scoped);
   const angleStats = summariseAngleTrend(trend);
-  const consistency = summariseConsistency(sessions);
+  const consistency = summariseConsistency(scoped);
 
   // Diary entries arrive newest-first (serverTimestamp desc).
   const latestDiary = diary.find((e) => e.painBefore !== null) ?? null;
 
+  // Effective baseline: the independent assessment snapshot when present;
+  // the legacy reference value only as a *reference record*, never
+  // re-labelled as a confirmed assessment. The 0 sentinel maps to null
+  // (unavailable), not "0 degrees".
+  const effectiveBaseline = (s: WithServerTime<SessionSummaryRecord> | undefined): number | null => {
+    if (!s) return null;
+    if (s.assessedBaselineDeg !== undefined) return s.assessedBaselineDeg;
+    return s.baselineAngle > 0 ? s.baselineAngle : null;
+  };
+  const effectiveTarget = (s: WithServerTime<SessionSummaryRecord> | undefined): number | null => {
+    if (!s) return null;
+    if (s.assessedTargetDeg !== undefined) return s.assessedTargetDeg;
+    return s.prescribedTargetDeg > 0 ? s.prescribedTargetDeg : null;
+  };
+
   return {
     generatedAt: new Date().toISOString().slice(0, 10),
     shoulderSide: sessions[0]?.shoulderSide ?? 'not recorded',
-    baselineAngleDeg: sessions[0]?.baselineAngle ?? null,
-    prescribedTargetDeg: sessions[0]?.prescribedTargetDeg ?? null,
+    exerciseId: identified?.exerciseId ?? null,
+    baselineAngleDeg: effectiveBaseline(scoped[0]),
+    prescribedTargetDeg: effectiveTarget(scoped[0]),
+    angleValueSource:
+      scoped[0]?.assessedBaselineDeg !== undefined ||
+      scoped[0]?.assessedTargetDeg !== undefined
+        ? 'assessment'
+        : scoped[0] !== undefined &&
+            (scoped[0].baselineAngle > 0 || scoped[0].prescribedTargetDeg > 0)
+          ? 'legacy-reference'
+          : null,
     latestMaxAngleDeg: angleStats.latestDay?.maxMeasuredAngleDeg ?? null,
     observedChangeDeg: angleStats.observedChangeDeg,
     totalSessions: consistency.totalSessions,

@@ -47,6 +47,9 @@ export function PostSessionCheckIn({ lastSummary, onDone, onStopCondition }: Pos
         painBefore: null,
         painAfter,
         stopConditionReported: stopCondition,
+        // Daily-life activity responses are persisted with the entry
+        // (previously collected in the UI but discarded by the adapter).
+        activities,
       })
       .catch(() => {
         // The diary entry is best-effort: the session summary itself is

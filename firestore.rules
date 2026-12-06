@@ -137,6 +137,9 @@ service cloud.firestore {
             'baselineAngle', 'prescribedTargetDeg', 'pauseCount',
             'wasStoppedEarly', 'startedAt', 'endedAt', 'durationSec',
             'validFrameRatio', 'serverTimestamp',
+            // Optional new fields (assessment snapshots; legacy documents
+            // omit them and still validate):
+            'exerciseId', 'assessedBaselineDeg', 'assessedTargetDeg',
           ])
           && request.resource.data.sessionId is string
           && request.resource.data.sessionId.size() > 0
@@ -158,6 +161,19 @@ service cloud.firestore {
               || (isNumber(request.resource.data.validFrameRatio)
                   && request.resource.data.validFrameRatio >= 0
                   && request.resource.data.validFrameRatio <= 1))
+          // Optional new fields: absent (legacy), or validated.
+          && (!('exerciseId' in request.resource.data)
+              || (request.resource.data.exerciseId is string
+                  && request.resource.data.exerciseId.size() > 0
+                  && request.resource.data.exerciseId.size() <= 128))
+          && (!('assessedBaselineDeg' in request.resource.data)
+              || request.resource.data.assessedBaselineDeg == null
+              || isAngleDeg(request.resource.data.assessedBaselineDeg))
+          && (!('assessedTargetDeg' in request.resource.data)
+              || request.resource.data.assessedTargetDeg == null
+              || (isNumber(request.resource.data.assessedTargetDeg)
+                  && request.resource.data.assessedTargetDeg >= 1
+                  && request.resource.data.assessedTargetDeg <= 360))
           && isServerTimestampSentinel();
         allow delete: if isOwnPatientData(userId); // owner privacy deletion
         allow update: if false; // session history is immutable
@@ -179,6 +195,74 @@ service cloud.firestore {
           && isServerTimestampSentinel();
         allow delete: if isOwnPatientData(userId); // owner privacy deletion
         allow update: if false; // diary history is immutable
+      }
+
+      // Independent patient assessment — ONE document per
+      // (exerciseId, shoulderSide) at assessments/{exerciseId}:{side}.
+      //
+      // Baseline immutability: a create may carry a null or valid baseline;
+      // an UPDATE may establish the baseline exactly ONCE (null → valid,
+      // with establishedAt changing consistently from null to a number)
+      // and may never change or remove an established baseline. The
+      // prescribed target stays freely updatable/clearable (human-entered).
+      match /assessments/{assessmentId} {
+        allow read: if isOwnPatientData(userId);
+        allow create: if isOwnPatientData(userId)
+          && newDocHasOnly([
+            'exerciseId', 'shoulderSide', 'baselineAngleDeg',
+            'establishedAt', 'prescribedTargetDeg', 'updatedAt',
+            'serverTimestamp',
+          ])
+          && assessmentId == request.resource.data.exerciseId + ':' + request.resource.data.shoulderSide
+          && request.resource.data.exerciseId is string
+          && request.resource.data.exerciseId.size() > 0
+          && request.resource.data.exerciseId.size() <= 128
+          && request.resource.data.exerciseId.matches('[a-z0-9-]+')
+          && request.resource.data.shoulderSide in ['left', 'right']
+          && (request.resource.data.baselineAngleDeg == null
+              || isAngleDeg(request.resource.data.baselineAngleDeg))
+          && (request.resource.data.establishedAt == null
+              || request.resource.data.establishedAt is number)
+          // Baseline and establishedAt must be consistent (both null or both set).
+          && ((request.resource.data.baselineAngleDeg == null
+               && request.resource.data.establishedAt == null)
+              || (request.resource.data.baselineAngleDeg != null
+                  && request.resource.data.establishedAt != null))
+          && (request.resource.data.prescribedTargetDeg == null
+              || (isNumber(request.resource.data.prescribedTargetDeg)
+                  && request.resource.data.prescribedTargetDeg >= 1
+                  && request.resource.data.prescribedTargetDeg <= 360))
+          && request.resource.data.updatedAt is number
+          && isServerTimestampSentinel();
+        allow update: if isOwnPatientData(userId)
+          && newDocHasOnly([
+            'exerciseId', 'shoulderSide', 'baselineAngleDeg',
+            'establishedAt', 'prescribedTargetDeg', 'updatedAt',
+            'serverTimestamp',
+          ])
+          // Identity fields never change.
+          && request.resource.data.exerciseId == resource.data.exerciseId
+          && request.resource.data.shoulderSide == resource.data.shoulderSide
+          && (request.resource.data.baselineAngleDeg == null
+              || isAngleDeg(request.resource.data.baselineAngleDeg))
+          && (request.resource.data.establishedAt == null
+              || request.resource.data.establishedAt is number)
+          // Baseline immutability after establishment: the ONLY allowed
+          // baseline transition is null → valid (once), and establishedAt
+          // must change consistently with it.
+          && ((resource.data.baselineAngleDeg == null
+               && (request.resource.data.baselineAngleDeg == null
+                   || request.resource.data.establishedAt != null))
+              || (resource.data.baselineAngleDeg != null
+                  && request.resource.data.baselineAngleDeg == resource.data.baselineAngleDeg
+                  && request.resource.data.establishedAt == resource.data.establishedAt))
+          && (request.resource.data.prescribedTargetDeg == null
+              || (isNumber(request.resource.data.prescribedTargetDeg)
+                  && request.resource.data.prescribedTargetDeg >= 1
+                  && request.resource.data.prescribedTargetDeg <= 360))
+          && request.resource.data.updatedAt is number
+          && isServerTimestampSentinel();
+        allow delete: if isOwnPatientData(userId); // owner privacy deletion
       }
 
       // Animated movement reference (Follow Yourself 2.0) — ONE active

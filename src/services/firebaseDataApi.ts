@@ -20,6 +20,16 @@ import {
   saveSessionSummary as saveSessionSummaryRecord,
   getSessionHistory,
 } from './records';
+import {
+  getAssessment as getAssessmentRecord,
+  establishBaseline,
+  setPrescribedTarget,
+  deleteAssessment,
+} from './assessment';
+import {
+  saveReferenceBundle as saveReferenceBundleOp,
+  deleteReferenceBundle as deleteReferenceBundleOp,
+} from './referencePersistence';
 
 export function createFirebaseDataApi(): DataApi {
   return {
@@ -31,7 +41,9 @@ export function createFirebaseDataApi(): DataApi {
       await savePainDiaryEntry({
         painBefore: entry.painBefore ?? null,
         painAfter: entry.painAfter ?? null,
-        activities: {},
+        // Daily-life activity check-ins from the post-session screen are
+        // persisted, not discarded (was hardcoded {} before the audit fix).
+        activities: entry.activities ?? {},
         stopConditionReported: entry.stopConditionReported,
       });
       // The stop condition is also carried on the session summary by the
@@ -51,6 +63,8 @@ export function createFirebaseDataApi(): DataApi {
           painBefore: e.painBefore,
           painAfter: e.painAfter,
           stopConditionReported: e.stopConditionReported,
+          // Daily-life activity responses survive the round trip.
+          activities: e.activities,
         }));
     },
 
@@ -95,6 +109,12 @@ export function createFirebaseDataApi(): DataApi {
         endedAt: summary.endedAt,
         durationSec: summary.durationSec,
         validFrameRatio: summary.validFrameRatio,
+        // New optional fields: exercise identity + independent-assessment
+        // snapshots (null = not established / not advised — distinct from
+        // the legacy zero sentinel above).
+        exerciseId: summary.exerciseId,
+        assessedBaselineDeg: summary.assessedBaselineDeg ?? null,
+        assessedTargetDeg: summary.assessedTargetDeg ?? null,
       });
     },
 
@@ -114,7 +134,35 @@ export function createFirebaseDataApi(): DataApi {
         endedAt: s.endedAt,
         durationSec: s.durationSec,
         validFrameRatio: s.validFrameRatio,
+        // Optional new fields (absent on legacy records -> undefined).
+        exerciseId: (s as { exerciseId?: string }).exerciseId,
+        assessedBaselineDeg: (s as { assessedBaselineDeg?: number | null }).assessedBaselineDeg,
+        assessedTargetDeg: (s as { assessedTargetDeg?: number | null }).assessedTargetDeg,
       }));
+    },
+
+    async getAssessment(exerciseId, shoulderSide) {
+      return getAssessmentRecord(exerciseId, shoulderSide);
+    },
+
+    async establishBaseline(exerciseId, shoulderSide, measuredAngleDeg) {
+      return establishBaseline(exerciseId, shoulderSide, measuredAngleDeg);
+    },
+
+    async setPrescribedTarget(exerciseId, shoulderSide, targetDeg) {
+      return setPrescribedTarget(exerciseId, shoulderSide, targetDeg);
+    },
+
+    async deleteAssessment(exerciseId, shoulderSide) {
+      await deleteAssessment(exerciseId, shoulderSide);
+    },
+
+    async saveReferenceBundle(bundle) {
+      await saveReferenceBundleOp(bundle);
+    },
+
+    async deleteReferenceBundle() {
+      await deleteReferenceBundleOp();
     },
   };
 }
