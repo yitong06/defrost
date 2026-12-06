@@ -18,6 +18,7 @@ vi.mock('firebase/firestore', () => ({
   setDoc: vi.fn((ref: { __path: string }, data: Record<string, unknown>) =>
     setDocMock(ref, data)),
   getDoc: vi.fn((ref: { __path: string }) => getDocMock(ref)),
+  getDocFromServer: vi.fn((ref: { __path: string }) => getDocMock(ref)),
   serverTimestamp: vi.fn(() => serverTimestampMock()),
 }));
 
@@ -81,6 +82,7 @@ async function enqueueDiary(recordId = 'diary-1', payload = diaryPayload()): Pro
     kind: 'diary',
     uid: UID,
     recordId,
+    generation: 0,
     payload: payload as never,
   });
 }
@@ -365,3 +367,167 @@ describe('unknown-timestamp handling', () => {
     expect(oldestFirst.map((e) => e.timestamp)).toEqual([50, 100]);
   });
 });
+
+describe('auth generation lifecycle', () => {
+  function makeGenerationQueue() {
+    let uid: string | null = UID;
+    let generation = 0;
+    const queue2 = new WriteQueue({
+      db: {} as never,
+      currentUid: () => uid,
+      currentGeneration: () => generation,
+    });
+    return {
+      queue: queue2,
+      setUid: (v: string | null) => { uid = v; },
+      bumpGeneration: () => { generation += 1; queue2.onGenerationBoundary(); },
+    };
+  }
+
+  it('repeated same-uid notifications do NOT invalidate pending writes (upgrade survival)', async () => {
+    const { queue: q } = makeGenerationQueue();
+    const original = setDocMock.getMockImplementation();
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    }).mockImplementation(original as never);
+
+    const first = await q.enqueue({
+      kind: 'diary', uid: UID, recordId: 'gen-1', payload: diaryPayload() as never, generation: 0,
+    });
+    expect(first.status).toBe('pending');
+    // Same-uid auth re-notifications (guest→upgrade emissions): the write
+    // survives and retries successfully.
+    await vi.advanceTimersByTimeAsync(600);
+    expect(store.docs.has(`users/${UID}/painDiary/gen-1`)).toBe(true);
+  });
+
+  it('a direct UID switch drops pending writes (purge + generation)', async () => {
+    const { queue: q, setUid, bumpGeneration } = makeGenerationQueue();
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    });
+    const first = await q.enqueue({
+      kind: 'diary', uid: UID, recordId: 'gen-2', payload: diaryPayload() as never, generation: 0,
+    });
+    expect(first.status).toBe('pending');
+
+    // Direct switch to another account: boundary bumps the generation.
+    setUid('other-uid');
+    bumpGeneration();
+    await vi.advanceTimersByTimeAsync(600);
+    // The write was invalidated — nothing written, nothing pending.
+    expect(store.docs.size).toBe(0);
+    expect(q.pendingFor(UID)).toHaveLength(0);
+  });
+
+  it('logout/relogin to the SAME uid invalidates pre-logout pending writes', async () => {
+    const { queue: q, setUid, bumpGeneration } = makeGenerationQueue();
+    const original = setDocMock.getMockImplementation();
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    }).mockImplementation(original as never);
+    await q.enqueue({
+      kind: 'diary', uid: UID, recordId: 'gen-3', payload: diaryPayload() as never, generation: 0,
+    });
+
+    // Logout then relogin to the same uid: TWO boundaries.
+    setUid(null);
+    bumpGeneration();
+    setUid(UID);
+    bumpGeneration();
+
+    await vi.advanceTimersByTimeAsync(600);
+    // The pre-logout write must NOT land despite the matching uid.
+    expect(store.docs.has(`users/${UID}/painDiary/gen-3`)).toBe(false);
+  });
+});
+
+describe('unconfirmed ambiguous resolution (offline)', () => {
+  it('server unreachability is an HONEST unconfirmed pending state — never false failure/success', async () => {
+    // The write fails ambiguously; the server read ALSO fails (offline).
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('ambiguous'), { code: 'unknown-code' });
+    });
+    getDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline read'), { code: 'unavailable' });
+    });
+
+    const outcome = await enqueueDiary('diary-unconfirmed');
+    expect(outcome.status).toBe('pending'); // NOT failed, NOT saved
+    // The entry is retained for a later flush.
+    expect(queue.pendingFor(UID).map((w) => w.recordId)).toContain('diary-unconfirmed');
+  });
+});
+
+describe('unconfirmed pending retention', () => {
+  it('an initially unconfirmed record stays tracked and later resolves without duplicates', async () => {
+    // First attempt: ambiguous failure; the server verification ALSO fails
+    // (offline) — honest unconfirmed pending, entry RETAINED.
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('ambiguous'), { code: 'unknown-code' });
+    });
+    getDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline read'), { code: 'unavailable' });
+    });
+
+    const outcome = await enqueueDiary('diary-unconfirmed-2');
+    expect(outcome.status).toBe('pending');
+    // Retention: the entry is tracked as pending for its identity.
+    expect(queue.pendingFor(UID).map((w) => w.recordId)).toContain('diary-unconfirmed-2');
+
+    // Later: connectivity returns. The SDK write had REJECTED (never
+    // accepted), so a flush legitimately resubmits ONCE via the stable ID
+    // (scenario 2: bounded retry creating the document). Restoring the
+    // STORE-WRITING implementation directly — getMockImplementation() after
+    // a mockImplementationOnce chain returns the once-callback, not the
+    // beforeEach impl, which previously left the "restored" mock still
+    // throwing ambiguously.
+    const outcomes: SaveOutcome[] = [];
+    queue.subscribeToOutcomes((o) => outcomes.push(o));
+    setDocMock.mockReset().mockImplementation(
+      async (ref: { __path: string }, data: Record<string, unknown>) => {
+        store.docs.set(ref.__path, data);
+      },
+    );
+    await queue.flush();
+
+    expect(store.docs.has(`users/${UID}/painDiary/diary-unconfirmed-2`)).toBe(true);
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]?.status).toBe('saved');
+    // Exactly ONE resubmission happened (no duplicates).
+    expect(setDocMock).toHaveBeenCalledTimes(1);
+  });
+
+
+  it('scenario 1: committed-but-ack-lost resolves by server verification with NO second write', async () => {
+    // The document EXISTS on the server with the identical payload (the SDK
+    // committed but the acknowledgement was lost). The write fails
+    // ambiguously; getDocFromServer confirms the identical record — SAVED,
+    // with NO resubmission of the write.
+    store.docs.set(`users/${UID}/painDiary/diary-ack-lost`, {
+      ...diaryPayload(),
+      serverTimestamp: { toMillis: () => Date.UTC(2026, 11, 4) },
+    });
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('ambiguous'), { code: 'unknown-code' });
+    });
+
+    const outcomes: SaveOutcome[] = [];
+    queue.subscribeToOutcomes((o) => outcomes.push(o));
+    const outcome = await enqueueDiary('diary-ack-lost');
+    expect(outcome.status).toBe('saved');
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]?.status).toBe('saved');
+    // Exactly ONE submission attempt total (the ambiguous one); resolution
+    // came from server verification, not another write.
+    expect(setDocMock).toHaveBeenCalledTimes(1);
+    // The stored payload was NOT overwritten.
+    expect(
+      (store.docs.get(`users/${UID}/painDiary/diary-ack-lost`) as { serverTimestamp?: unknown })
+        .serverTimestamp,
+    ).toEqual({ toMillis: expect.any(Function) });
+    // Removed from the pending queue.
+    expect(queue.pendingFor(UID).map((w) => w.recordId)).not.toContain('diary-ack-lost');
+  });
+});
+

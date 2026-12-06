@@ -10,6 +10,13 @@ export interface PainEntry {
    * manageable. Optional so pre-session check-ins stay unchanged.
    */
   activities?: Record<string, boolean>;
+  /**
+   * Stable record id for one LOGICAL check-in: supplied by the screen on a
+   * manual retry so the same entryId (and clientTimestamp, and identical
+   * payload) is retained — a retried check-in lands on the same document
+   * instead of duplicating. Omitted on first attempts.
+   */
+  entryId?: string;
 }
 
 /**
@@ -99,4 +106,12 @@ export interface DataApi {
   saveReferenceBundle(bundle: import('../services/referencePersistence').ReferenceBundle): Promise<void>;
   /** Atomically delete BOTH reference documents (assessments untouched). */
   deleteReferenceBundle(): Promise<void>;
+  /**
+   * Subscribe to the FINAL outcomes of save operations (including ones
+   * whose save call already returned 'pending' — transient failures and
+   * unresolved offline SDK writes). Identity-safe: notifications are only
+   * delivered while the subscribing session's identity is current.
+   * Returns an unsubscribe function.
+   */
+  subscribeToSaveOutcomes(listener: (outcome: import('../services/writeQueue').SaveOutcome) => void): () => void;
 }

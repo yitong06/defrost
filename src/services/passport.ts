@@ -43,18 +43,24 @@ export function buildPassportSummary(
   sessions: WithServerTime<SessionSummaryRecord>[],
   diary: WithServerTime<PainDiaryEntry>[],
 ): PassportSummary {
-  // Exercise identity isolation: unknown historical identities stay separate
-  // (legacy sessions have no exerciseId; new sessions carry one). When the
-  // newest session identifies its exercise, ONLY that exercise's history is
-  // summarised; otherwise legacy values pass through unchanged.
+  // Exercise AND shoulder-side isolation: unknown historical identities
+  // stay separate (legacy sessions have no exerciseId; new sessions carry
+  // one). When the newest session identifies its exercise, ONLY that
+  // exercise's history is summarised, further scoped to the identified
+  // session's shoulder side — incompatible measurements (e.g. pendulum
+  // swing alongside shoulder abduction, or left alongside right) are never
+  // combined. Otherwise legacy values pass through unchanged.
   const identified = sessions.find((s) => s.exerciseId !== undefined);
-  const filter = identified?.exerciseId !== undefined
-    ? { exerciseId: identified.exerciseId }
-    : undefined;
-  const scoped = filter
-    ? sessions.filter((s) => s.exerciseId === filter.exerciseId)
+  const scoped = identified?.exerciseId !== undefined
+    ? sessions.filter(
+        (s) =>
+          s.exerciseId === identified.exerciseId &&
+          s.shoulderSide === identified.shoulderSide,
+      )
     : sessions;
-  const trend = buildDailyAngleTrend(scoped);
+  const trend = buildDailyAngleTrend(scoped, identified?.exerciseId !== undefined
+    ? { exerciseId: identified.exerciseId, shoulderSide: identified.shoulderSide }
+    : undefined);
   const angleStats = summariseAngleTrend(trend);
   const consistency = summariseConsistency(scoped);
 
