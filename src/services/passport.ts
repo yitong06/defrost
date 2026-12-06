@@ -36,7 +36,14 @@ export interface PassportSummary {
   firstSessionDay: string | null;
   lastSessionDay: string | null;
   latestPainBefore: number | null; // last reported pre-exercise pain
-  lastStopConditionReported: boolean; // from the most recent diary entry
+  /**
+   * The LATEST reported stop condition, retrieved INDEPENDENTLY of the pain
+   * score: post-session check-ins (painBefore null) still carry a response,
+   * and a routine pre-session check-in must not erase a previously reported
+   * post-session stop condition. null = no relevant response recorded yet
+   * (distinct from false = explicitly answered "no").
+   */
+  lastStopConditionReported: boolean | null;
 }
 
 export function buildPassportSummary(
@@ -64,8 +71,15 @@ export function buildPassportSummary(
   const angleStats = summariseAngleTrend(trend);
   const consistency = summariseConsistency(scoped);
 
-  // Diary entries arrive newest-first (serverTimestamp desc).
-  const latestDiary = diary.find((e) => e.painBefore !== null) ?? null;
+  // Diary entries arrive newest-first (serverTimestamp desc). The two facts
+  // are retrieved INDEPENDENTLY: the pain score from the newest entry that
+  // HAS one; the stop condition from the newest entry that carries a
+  // stop-condition response at all (pre- AND post-session entries alike) —
+  // a newer post-session report (painBefore null) must not be ignored, and
+  // a routine pre-session check-in must not erase a previous post-session
+  // stop condition.
+  const latestWithPain = diary.find((e) => e.painBefore !== null) ?? null;
+  const latestStopCondition = diary.find((e) => e.stopConditionReported !== undefined) ?? null;
 
   // Effective baseline: the independent assessment snapshot when present;
   // the legacy reference value only as a *reference record*, never
@@ -84,7 +98,10 @@ export function buildPassportSummary(
 
   return {
     generatedAt: new Date().toISOString().slice(0, 10),
-    shoulderSide: sessions[0]?.shoulderSide ?? 'not recorded',
+    // From the SAME scoped collection as the baseline/target/measurements —
+    // never borrowed from an unrelated session; unknown when no compatible
+    // records exist.
+    shoulderSide: scoped[0]?.shoulderSide ?? 'not recorded',
     exerciseId: identified?.exerciseId ?? null,
     baselineAngleDeg: effectiveBaseline(scoped[0]),
     prescribedTargetDeg: effectiveTarget(scoped[0]),
@@ -103,8 +120,9 @@ export function buildPassportSummary(
     currentStreakDays: consistency.currentStreakDays,
     firstSessionDay: consistency.firstSessionDay,
     lastSessionDay: consistency.lastSessionDay,
-    latestPainBefore: latestDiary?.painBefore ?? null,
-    lastStopConditionReported: latestDiary?.stopConditionReported ?? false,
+    latestPainBefore: latestWithPain?.painBefore ?? null,
+    // null = no stop-condition response recorded; false = explicitly "no".
+    lastStopConditionReported: latestStopCondition?.stopConditionReported ?? null,
   };
 }
 

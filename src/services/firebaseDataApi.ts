@@ -244,13 +244,13 @@ export function createFirebaseDataApi(): DataApi {
     },
 
     async getActiveReference() {
-      // null = no reference recorded yet (silent static fallback); throws
-      // on real Firebase failures so the caller can show a retry state.
-      try {
-        return await getActiveReferenceRecord();
-      } catch {
-        return null;
-      }
+      // null ONLY when the reference document genuinely does not exist (the
+      // records service returns null exactly for !snapshot.exists()).
+      // Genuine Firebase errors (permission-denied, network) PROPAGATE —
+      // the caller (App.tsx) surfaces a retry state instead of silently
+      // losing the patient's reference. Coordinated frontend change
+      // required: see docs/passport-reference-integration.md.
+      return getActiveReferenceRecord();
     },
 
     async deleteReferencePose() {
