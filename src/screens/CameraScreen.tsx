@@ -674,23 +674,23 @@ export function CameraScreen({
                     <button
                       type="button"
                       onClick={handleTogglePause}
-                      className="min-h-[48px] flex-1 rounded-xl bg-white/90 px-3 text-base font-medium text-slate-900 backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                      className="min-h-[48px] flex-1 rounded-xl bg-white/90 px-3 text-sm font-semibold text-slate-900 backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 sm:text-base"
                     >
-                      {paused ? 'Resume' : 'Pause'}
+                      {paused ? 'Resume session' : 'Pause session'}
                     </button>
                     <button
                       type="button"
                       onClick={handleStopSession}
-                      className="min-h-[48px] flex-1 rounded-xl bg-rose-600/90 px-3 text-base font-medium text-white backdrop-blur transition-colors hover:bg-rose-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+                      className="min-h-[48px] flex-1 rounded-xl bg-rose-600/90 px-3 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-rose-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 sm:text-base"
                     >
-                      Stop
+                      Stop session
                     </button>
                     <button
                       type="button"
                       onClick={handlePainStop}
-                      className="min-h-[48px] flex-1 rounded-xl bg-amber-500/90 px-3 text-base font-medium text-slate-900 backdrop-blur transition-colors hover:bg-amber-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                      className="min-h-[48px] flex-1 rounded-xl bg-amber-600/95 px-3 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-amber-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 sm:text-base"
                     >
-                      Pain — stop
+                      Pain — stop now
                     </button>
                   </div>
                 </>
