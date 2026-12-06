@@ -71,3 +71,24 @@ describe('resolveEventTime (timestamp policy)', () => {
     expect(r.pendingServerAck).toBe(false);
   });
 });
+
+describe('relative-clock compatibility (movement engine)', () => {
+  it('a performance.now()-relative startedAt is NOT an event time — server timestamp wins', () => {
+    // The engine persists monotonic page-relative ms as startedAt.
+    const r = resolveEventTime({ startedAt: 3521.4, serverTimestamp: ts(1_700_000_000_000) as never });
+    expect(r.source).toBe('server');
+    expect(r.ms).toBe(1_700_000_000_000);
+  });
+
+  it('a relative startedAt with NO server timestamp is unknown — never 1970', () => {
+    const r = resolveEventTime({ startedAt: 3521.4, serverTimestamp: null });
+    expect(r.source).toBe('unknown');
+    expect(r.ms).toBeNull();
+  });
+
+  it('a genuine epoch startedAt still wins over the server timestamp', () => {
+    const r = resolveEventTime({ startedAt: 1_700_000_000_000, serverTimestamp: ts(1_700_000_060_000) as never });
+    expect(r.source).toBe('event');
+    expect(r.ms).toBe(1_700_000_000_000);
+  });
+});

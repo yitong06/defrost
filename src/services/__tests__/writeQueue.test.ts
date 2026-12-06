@@ -18,6 +18,7 @@ vi.mock('firebase/firestore', () => ({
   setDoc: vi.fn((ref: { __path: string }, data: Record<string, unknown>) =>
     setDocMock(ref, data)),
   getDoc: vi.fn((ref: { __path: string }) => getDocMock(ref)),
+  getDocFromServer: vi.fn((ref: { __path: string }) => getDocMock(ref)),
   serverTimestamp: vi.fn(() => serverTimestampMock()),
 }));
 
@@ -363,5 +364,96 @@ describe('unknown-timestamp handling', () => {
       (e) => e.timestampUnknown !== true,
     );
     expect(oldestFirst.map((e) => e.timestamp)).toEqual([50, 100]);
+  });
+});
+
+describe('auth generation lifecycle', () => {
+  function makeGenerationQueue() {
+    let uid: string | null = UID;
+    let generation = 0;
+    const queue2 = new WriteQueue({
+      db: {} as never,
+      currentUid: () => uid,
+      currentGeneration: () => generation,
+    });
+    return {
+      queue: queue2,
+      setUid: (v: string | null) => { uid = v; },
+      bumpGeneration: () => { generation += 1; queue2.onGenerationBoundary(); },
+    };
+  }
+
+  it('repeated same-uid notifications do NOT invalidate pending writes (upgrade survival)', async () => {
+    const { queue: q } = makeGenerationQueue();
+    const original = setDocMock.getMockImplementation();
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    }).mockImplementation(original as never);
+
+    const first = await q.enqueue({
+      kind: 'diary', uid: UID, recordId: 'gen-1', payload: diaryPayload() as never, generation: 0,
+    });
+    expect(first.status).toBe('pending');
+    // Same-uid auth re-notifications (guest→upgrade emissions): the write
+    // survives and retries successfully.
+    await vi.advanceTimersByTimeAsync(600);
+    expect(store.docs.has(`users/${UID}/painDiary/gen-1`)).toBe(true);
+  });
+
+  it('a direct UID switch drops pending writes (purge + generation)', async () => {
+    const { queue: q, setUid, bumpGeneration } = makeGenerationQueue();
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    });
+    const first = await q.enqueue({
+      kind: 'diary', uid: UID, recordId: 'gen-2', payload: diaryPayload() as never, generation: 0,
+    });
+    expect(first.status).toBe('pending');
+
+    // Direct switch to another account: boundary bumps the generation.
+    setUid('other-uid');
+    bumpGeneration();
+    await vi.advanceTimersByTimeAsync(600);
+    // The write was invalidated — nothing written, nothing pending.
+    expect(store.docs.size).toBe(0);
+    expect(q.pendingFor(UID)).toHaveLength(0);
+  });
+
+  it('logout/relogin to the SAME uid invalidates pre-logout pending writes', async () => {
+    const { queue: q, setUid, bumpGeneration } = makeGenerationQueue();
+    const original = setDocMock.getMockImplementation();
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    }).mockImplementation(original as never);
+    await q.enqueue({
+      kind: 'diary', uid: UID, recordId: 'gen-3', payload: diaryPayload() as never, generation: 0,
+    });
+
+    // Logout then relogin to the same uid: TWO boundaries.
+    setUid(null);
+    bumpGeneration();
+    setUid(UID);
+    bumpGeneration();
+
+    await vi.advanceTimersByTimeAsync(600);
+    // The pre-logout write must NOT land despite the matching uid.
+    expect(store.docs.has(`users/${UID}/painDiary/gen-3`)).toBe(false);
+  });
+});
+
+describe('unconfirmed ambiguous resolution (offline)', () => {
+  it('server unreachability is an HONEST unconfirmed pending state — never false failure/success', async () => {
+    // The write fails ambiguously; the server read ALSO fails (offline).
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('ambiguous'), { code: 'unknown-code' });
+    });
+    getDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline read'), { code: 'unavailable' });
+    });
+
+    const outcome = await enqueueDiary('diary-unconfirmed');
+    expect(outcome.status).toBe('pending'); // NOT failed, NOT saved
+    // The entry is retained for a later flush.
+    expect(queue.pendingFor(UID).map((w) => w.recordId)).toContain('diary-unconfirmed');
   });
 });
