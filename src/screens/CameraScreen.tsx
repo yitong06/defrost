@@ -713,7 +713,10 @@ export function CameraScreen({
             </Card>
           )}
 
-          {/* MOBILE live bar + pop-up triggers (desktop uses the cards). */}
+          {/* MOBILE stats + pop-up triggers (desktop uses the cards).
+              The SAME data as the desktop cards, compact: angle exercises
+              show Baseline/Target/Current; policy-suppressed exercises
+              (pendulum) show the honest no-angle card. */}
           <div className="mt-3 flex items-center gap-2 lg:hidden">
             {measurementPolicy.displayAngle ? (
               <div className="flex min-h-[56px] flex-1 items-center justify-between rounded-xl bg-white px-4 py-2 shadow-sm ring-1 ring-slate-200">
@@ -723,14 +726,20 @@ export function CameraScreen({
                     {formatAngle(angleFresh ? currentAngle : null)}
                   </p>
                 </div>
-                <div className="text-right">
+                <div className="text-center">
                   <p className="text-sm uppercase tracking-wide text-slate-500">Target</p>
                   <p className="text-2xl font-semibold text-slate-800">{targetLabel}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm uppercase tracking-wide text-slate-500">Baseline</p>
+                  <p className="text-2xl font-semibold text-slate-800">{baselineLabel}</p>
                 </div>
               </div>
             ) : (
               <div className="flex min-h-[56px] flex-1 items-center rounded-xl bg-white px-4 py-2 shadow-sm ring-1 ring-slate-200">
-                <p className="text-base text-slate-700">{exercise.name} — live tracking</p>
+                <p className="text-base text-slate-700">
+                  {exercise.name} — live tracking (no angle for this exercise)
+                </p>
               </div>
             )}
             <button
@@ -750,6 +759,29 @@ export function CameraScreen({
               >
                 <Play className="h-6 w-6" aria-hidden />
               </button>
+            )}
+          </div>
+
+          {/* MOBILE: reference/demo video on the session page, mirroring
+              the desktop side panel. The patient's uploaded physio video
+              when present; otherwise the standard demonstration clip. */}
+          <div className="mt-4 lg:hidden">
+            {referenceVideoUrl ? (
+              <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+                <p className="text-lg font-medium text-slate-800">Watch your movement</p>
+                <video
+                  src={referenceVideoUrl}
+                  controls
+                  playsInline
+                  muted
+                  className="mt-2 w-full rounded-xl bg-slate-900"
+                />
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+                <p className="text-lg font-medium text-slate-800">How to do it</p>
+                <DemoVideoPlayer src={demoSrc} />
+              </div>
             )}
           </div>
         </div>
