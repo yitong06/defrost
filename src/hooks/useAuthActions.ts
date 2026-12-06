@@ -15,14 +15,44 @@ import {
  * Shared auth action state for the header account menu and the account
  * panel. Wraps the auth service calls with patient-friendly error text,
  * busy state and the guest progress-loss confirmation required by
- * docs/account-auth-integration.md (confirmation captured from the
- * CURRENT guest uid at confirm time).
+ * docs/account-auth-integration.md.
+ *
+ * Guest-switch confirmation lifecycle: the ORIGINAL guest uid is captured
+ * when the confirmation is REQUESTED and retained until the patient
+ * confirms or dismisses. At confirm time the ACTIVE uid is checked against
+ * the captured one — if the identity changed in between, the operation is
+ * rejected locally (Firebase sign-in is never called) so the patient can
+ * never accidentally leave the WRONG guest account.
  */
+/**
+ * Confirm-time decision for the guest-switch lifecycle (pure, testable):
+ * the patient's confirmation is valid ONLY when the guest uid captured at
+ * REQUEST time still names the ACTIVE anonymous guest. Any change — a
+ * different guest, a permanent account, or no session — invalidates it.
+ */
+export function guestConfirmationStillValid(
+  capturedGuestUid: string | null,
+  activeStatus: ReturnType<typeof getAccountStatus>,
+): boolean {
+  return (
+    capturedGuestUid !== null &&
+    activeStatus !== null &&
+    activeStatus.isAnonymous &&
+    activeStatus.uid === capturedGuestUid
+  );
+}
+
 export interface AuthActions {
   busy: boolean;
   error: string | null;
   /** Pending guest-progress-loss confirmation (sign-in over a guest). */
   confirmDiscardGuest: boolean;
+  /**
+   * The guest uid captured when the confirmation was requested (the
+   * identity the patient agreed to leave). Null when no confirmation is
+   * pending. Retained until confirmation or dismissal.
+   */
+  confirmDiscardGuestUid: string | null;
   signIn: (email: string, password: string) => Promise<boolean>;
   /** Re-run the sign-in after the patient confirmed discarding guest data. */
   confirmSignInDiscardingGuest: (email: string, password: string) => Promise<boolean>;
@@ -39,6 +69,7 @@ export function useAuthActions(): AuthActions {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDiscardGuest, setConfirmDiscardGuest] = useState(false);
+  const [confirmDiscardGuestUid, setConfirmDiscardGuestUid] = useState<string | null>(null);
 
   const run = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {
     setBusy(true);
@@ -71,9 +102,12 @@ export function useAuthActions(): AuthActions {
               err instanceof AuthError &&
               err.code === 'guest-switch-confirmation-required'
             ) {
-              // Ask now; the confirmation must be tied to the CURRENT
-              // guest uid at the moment the patient confirms.
+              // Ask now, capturing the ORIGINAL guest uid at REQUEST time —
+              // the identity the patient is being asked to leave. It is
+              // retained until confirm/dismiss and verified at confirm time.
+              const requesting = getAccountStatus();
               setConfirmDiscardGuest(true);
+              setConfirmDiscardGuestUid(requesting?.isAnonymous ? requesting.uid : null);
               confirmationPending = true;
               return;
             }
@@ -95,19 +129,22 @@ export function useAuthActions(): AuthActions {
       try {
         await run(async () => {
           const current = getAccountStatus();
-          if (!current?.isAnonymous) {
+          // The confirmation is bound to the guest uid captured at REQUEST
+          // time. If the active identity has changed since (or no guest is
+          // active), reject locally WITHOUT calling Firebase sign-in: the
+          // patient's agreement no longer names the account they would
+          // actually leave.
+          if (!guestConfirmationStillValid(confirmDiscardGuestUid, current)) {
             setError('Your guest session changed. Please try again.');
             setConfirmDiscardGuest(false);
+            setConfirmDiscardGuestUid(null);
             return;
           }
-          // The confirmation is captured from the CURRENT guest uid at
-          // confirm time — the identity the patient actually agreed to
-          // leave. A stale uid from an earlier guest is rejected by the
-          // service.
           await signInToAccount(email.trim(), password, {
-            confirmDiscardGuest: { guestUid: current.uid },
+            confirmDiscardGuest: { guestUid: confirmDiscardGuestUid },
           });
           setConfirmDiscardGuest(false);
+          setConfirmDiscardGuestUid(null);
           signedIn = true;
         });
         return signedIn;
@@ -115,7 +152,7 @@ export function useAuthActions(): AuthActions {
         return false;
       }
     },
-    [run],
+    [run, confirmDiscardGuestUid],
   );
 
   const register = useCallback(
@@ -183,6 +220,7 @@ export function useAuthActions(): AuthActions {
 
   const dismissGuestConfirmation = useCallback((): void => {
     setConfirmDiscardGuest(false);
+    setConfirmDiscardGuestUid(null);
   }, []);
 
   const clearError = useCallback((): void => {
@@ -193,6 +231,7 @@ export function useAuthActions(): AuthActions {
     busy,
     error,
     confirmDiscardGuest,
+    confirmDiscardGuestUid,
     signIn,
     confirmSignInDiscardingGuest,
     register,
