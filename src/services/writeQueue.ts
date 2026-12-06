@@ -195,11 +195,7 @@ export class WriteQueue {
       // Already awaiting resolution — never submit a duplicate.
       return { status: 'pending', recordId: write.recordId, attempts: 0 };
     }
-    const entry: QueuedWrite = {
-      ...write,
-      attempts: 0,
-      generation: this.deps.currentGeneration?.() ?? 0,
-    };
+    const entry: QueuedWrite = { ...write, attempts: 0 };
     this.queue.set(write.recordId, entry);
     return this.attempt(entry);
   }

@@ -17,13 +17,13 @@ const EMULATOR_HUB_URL = 'http://127.0.0.1:4400/emulators';
 const DEMO_PROJECT_ID = 'demo-defrost';
 
 describe.skipIf(!OPT_IN)('E2E session persistence (manual, opt-in)', () => {
-  let createFirebaseDataApi: () => import('../types/ui').DataApi;
+  let createFirebaseDataApi: () => import('../../types/ui').DataApi;
   let auth: import('firebase/auth').Auth;
   let db: import('firebase/firestore').Firestore;
   let doc: typeof import('firebase/firestore').doc;
   let getDocFromServer: typeof import('firebase/firestore').getDocFromServer;
   let deleteDoc: typeof import('firebase/firestore').deleteDoc;
-  let api: import('../types/ui').DataApi;
+  let api: import('../../types/ui').DataApi;
 
   beforeAll(async () => {
     // Emulator Hub preflight BEFORE any Firebase import.

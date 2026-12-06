@@ -126,15 +126,26 @@ export class SaveIdentityError extends Error {
 }
 
 /**
- * Identity binding for save operations: the ORIGINAL uid captured BEFORE
- * any asynchronous work owns the operation. The ONLY allowed transition is
- * the initial guest creation (null → uid) during ensureSignedIn —
- * unresolved authentication restoration is indistinguishable from a fresh
- * visitor, so the newly created guest uid legitimately owns the write.
- * Any OTHER change (uid A → uid B, or a generation boundary) throws.
+ * Identity binding for save operations: the ORIGINAL uid AND auth
+ * generation, both captured BEFORE any asynchronous work, own the
+ * operation. The ONLY allowed transition is the initial guest creation
+ * (null → uid) during ensureSignedIn — unresolved authentication
+ * restoration is indistinguishable from a fresh visitor, so the newly
+ * created guest uid legitimately owns the write (and takes the generation
+ * in effect at ITS creation, which is the current one — guest creation is
+// never itself a boundary). Any OTHER change (uid A → uid B, or a
+ * generation boundary) throws. Reading the LATEST generation after an
+ * await would defeat the logout/relogin protection, so the original value
+ * is what travels with the write.
  */
-async function resolveBoundUid(): Promise<string> {
+interface BoundIdentity {
+  uid: string;
+  generation: number;
+}
+
+async function resolveBoundIdentity(): Promise<BoundIdentity> {
   const original = currentPatientId();
+  const originalGeneration = authGeneration.current;
   await ensureSignedIn();
   const now = currentPatientId();
   if (now === null) {
@@ -145,8 +156,9 @@ async function resolveBoundUid(): Promise<string> {
       'Your sign-in changed before the record could be saved. Nothing was saved — please retry.',
     );
   }
-  // original === null → initial guest creation: the fresh uid owns the write.
-  return now;
+  // original === null → initial guest creation: the fresh uid owns the
+  // write, with the generation current at its creation.
+  return { uid: now, generation: originalGeneration };
 }
 
 export function createFirebaseDataApi(): DataApi {
@@ -170,9 +182,9 @@ export function createFirebaseDataApi(): DataApi {
         // time, independent of the server's acknowledgement timestamp.
         clientTimestamp,
       };
-      let boundUid: string;
+      let bound: BoundIdentity;
       try {
-        boundUid = await resolveBoundUid();
+        bound = await resolveBoundIdentity();
       } catch (err) {
         return {
           status: 'failed',
@@ -183,8 +195,9 @@ export function createFirebaseDataApi(): DataApi {
       }
       return writeQueue.enqueue({
         kind: 'diary',
-        uid: boundUid,
+        uid: bound.uid,
         recordId,
+        generation: bound.generation,
         payload: pruneUndefined(payload),
       });
       // The stop condition is also carried on the session summary by the
@@ -251,9 +264,9 @@ export function createFirebaseDataApi(): DataApi {
       // The backend contract: one document per COMPLETED session; the
       // caller (camera screen) skips empty sessions entirely.
       // Identity bound BEFORE async work; the queue rechecks on retry.
-      let boundUid: string;
+      let bound: BoundIdentity;
       try {
-        boundUid = await resolveBoundUid();
+        bound = await resolveBoundIdentity();
       } catch (err) {
         return {
           status: 'failed',
@@ -264,8 +277,9 @@ export function createFirebaseDataApi(): DataApi {
       }
       return writeQueue.enqueue({
         kind: 'session',
-        uid: boundUid,
+        uid: bound.uid,
         recordId: summary.sessionId,
+        generation: bound.generation,
         payload: {
           sessionId: summary.sessionId,
           shoulderSide: summary.shoulderSide,

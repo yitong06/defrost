@@ -82,6 +82,7 @@ async function enqueueDiary(recordId = 'diary-1', payload = diaryPayload()): Pro
     kind: 'diary',
     uid: UID,
     recordId,
+    generation: 0,
     payload: payload as never,
   });
 }
