@@ -193,6 +193,19 @@ export function currentPatientId(): string | null {
   return auth.currentUser?.uid ?? null;
 }
 
+// Subscribers beyond Firebase's own listener: identity-changing operations
+// notify them EXPLICITLY after completion (a same-UID provider link may not
+// re-emit onAuthStateChanged in every SDK version — the UI must refresh
+// immediately regardless).
+const authStateListeners: Array<(status: AccountStatus | null) => void> = [];
+
+function notifyAuthState(): void {
+  const status = statusOf(auth.currentUser);
+  for (const listener of authStateListeners) {
+    listener(status);
+  }
+}
+
 /**
  * Subscribe to authentication state changes (wraps onAuthStateChanged).
  * Returns an unsubscribe function. Emits the CURRENT status immediately.
@@ -200,7 +213,13 @@ export function currentPatientId(): string | null {
 export function subscribeToAuthState(
   onChange: (status: AccountStatus | null) => void,
 ): Unsubscribe {
-  return onAuthStateChanged(auth, (user) => onChange(statusOf(user)));
+  const unsubscribe = onAuthStateChanged(auth, (user) => onChange(statusOf(user)));
+  authStateListeners.push(onChange);
+  return () => {
+    const idx = authStateListeners.indexOf(onChange);
+    if (idx >= 0) authStateListeners.splice(idx, 1);
+    unsubscribe();
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -236,6 +255,7 @@ export function __resetAuthModuleStateForTests(): void {
   signedOutIntentionally = readLogoutPreference();
   pendingGuestSignIn = null;
   pendingOperation = null;
+  authStateListeners.length = 0;
 }
 
 /**
@@ -279,6 +299,7 @@ export function resumeGuestAccess(): Promise<User> {
     setSignedOutIntentionally(false);
     if (auth.currentUser) return auth.currentUser;
     const cred = await signInAnonymously(auth);
+    notifyAuthState();
     return cred.user;
   });
 }
@@ -298,9 +319,15 @@ export function registerAccount(email: string, password: string): Promise<User> 
       'You are currently using a guest account. Use "Upgrade my account" to keep your existing progress.'));
   }
   return withAuthGuard(async () => {
-    const cred = await createUserWithEmailAndPassword(auth, email, password);
-    setSignedOutIntentionally(false);
-    return cred.user;
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      setSignedOutIntentionally(false);
+      notifyAuthState();
+      return cred.user;
+    } catch (err) {
+      if (err instanceof AuthError) throw err; // already typed
+      throw toAuthError(err); // friendly mapping, consistent with sign-in
+    }
   });
 }
 
@@ -320,6 +347,7 @@ export function upgradeGuestAccount(email: string, password: string): Promise<Us
     const credential = EmailAuthProvider.credential(email, password);
     try {
       const cred = await linkWithCredential(guest, credential);
+      notifyAuthState(); // immediate UI refresh even if the SDK emits nothing
       return cred.user; // SAME uid, no longer anonymous
     } catch (err) {
       // Firebase itself leaves the guest identity intact on link failure —
@@ -376,6 +404,7 @@ export function signInToAccount(
         throw new AuthError('unknown',
           'Sign-in could not be completed. Please try again.');
       }
+      notifyAuthState();
       return cred.user;
     } catch (err) {
       throw toAuthError(err);
@@ -392,6 +421,7 @@ export function signInToAccount(
 export async function signOutPatient(): Promise<void> {
   await signOut(auth);
   setSignedOutIntentionally(true);
+  notifyAuthState();
 }
 
 /**
