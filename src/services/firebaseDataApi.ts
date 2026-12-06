@@ -111,7 +111,7 @@ export function createFirebaseDataApi(): DataApi {
       // EVENT time (check-in timestamp) is the history time; the server
       // timestamp is the legacy fallback. Never Date.now() — a pending or
       // missing timestamp must not render the entry as "just now".
-      return entries
+      const mapped = entries
         .filter((e) => e.painBefore !== null || e.painAfter !== null)
         .map((e) => {
           const resolved = resolveEventTime({
@@ -120,8 +120,9 @@ export function createFirebaseDataApi(): DataApi {
           });
           return {
             // Unknown: timestamp 0 + the explicit flag. The sentinel NEVER
-            // reaches date formatting (screens render "time unknown" and
-            // sort unknown-last via the flag, both directions handled).
+            // reaches date formatting; screens render "time unknown" and
+            // sortUnknownLast places these entries last regardless of
+            // direction.
             timestamp: resolved.ms ?? 0,
             timestampUnknown: resolved.ms === null,
             painBefore: e.painBefore,
