@@ -348,5 +348,20 @@ export function createFirebaseDataApi(): DataApi {
     async deleteReferenceBundle() {
       await deleteReferenceBundleOp();
     },
+
+    subscribeToSaveOutcomes(listener) {
+      // Identity-safe: outcomes are only forwarded while the CURRENT
+      // session's uid matches the identity the adapter is serving (the
+      // queue itself already gates on uid+generation; this second filter
+      // protects listeners registered by a previous screen instance).
+      const listenerUid = currentPatientId();
+      return writeQueue.subscribeToOutcomes((outcome) => {
+        if (listenerUid !== null && currentPatientId() === listenerUid) {
+          listener(outcome);
+        }
+        // listenerUid === null (subscribed signed-out): the queue's own
+        // generation gate already prevents stale deliveries.
+      });
+    },
   };
 }

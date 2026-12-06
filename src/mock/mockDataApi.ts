@@ -38,6 +38,7 @@ export function createMockDataApi(): DataApi {
   const entries: PainEntry[] = [...sampleEntries];
   const sessions: SessionSummaryEntry[] = readStoredSessions();
   const assessments: Record<string, PatientAssessment> = readStoredAssessments();
+  const outcomeListeners: Array<(outcome: SaveOutcome) => void> = [];
 
   function persistAssessments(): void {
     window.localStorage.setItem(ASSESSMENTS_STORAGE_KEY, JSON.stringify(assessments));
@@ -143,6 +144,17 @@ export function createMockDataApi(): DataApi {
     async deleteReferenceBundle(): Promise<void> {
       window.localStorage.removeItem(REFERENCE_STORAGE_KEY);
       window.localStorage.removeItem(SEQUENCE_STORAGE_KEY);
+    },
+
+    subscribeToSaveOutcomes(listener) {
+      // Mock: saves are immediate, so the listener is simply registered
+      // (and immediately hears nothing) — the contract shape is what the
+      // frontend integrates against.
+      outcomeListeners.push(listener);
+      return () => {
+        const idx = outcomeListeners.indexOf(listener);
+        if (idx >= 0) outcomeListeners.splice(idx, 1);
+      };
     },
   };
 }

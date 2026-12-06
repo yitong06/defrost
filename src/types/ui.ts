@@ -106,4 +106,12 @@ export interface DataApi {
   saveReferenceBundle(bundle: import('../services/referencePersistence').ReferenceBundle): Promise<void>;
   /** Atomically delete BOTH reference documents (assessments untouched). */
   deleteReferenceBundle(): Promise<void>;
+  /**
+   * Subscribe to the FINAL outcomes of save operations (including ones
+   * whose save call already returned 'pending' — transient failures and
+   * unresolved offline SDK writes). Identity-safe: notifications are only
+   * delivered while the subscribing session's identity is current.
+   * Returns an unsubscribe function.
+   */
+  subscribeToSaveOutcomes(listener: (outcome: import('../services/writeQueue').SaveOutcome) => void): () => void;
 }

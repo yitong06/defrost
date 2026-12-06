@@ -54,6 +54,22 @@ function dayOf(ms: number): string {
 }
 
 /**
+ * COMPATIBILITY HEURISTIC (not definitive validation): epoch-ms timestamps
+ * for modern patient records must postdate 2001-09-09 (the earliest value a
+ * 32-bit signed time_t can represent, a convenient pre-modern-era cutoff).
+ * The movement engine's monotonic clock (performance.now()-derived
+ * startedAt/endedAt) yields small page-relative numbers that fail this
+ * check and are therefore not treated as event times; their history falls
+ * back to the CONFIRMED server timestamp, else unknown. Yi Tong will
+ * implement the proper epoch timestamp contract in the engine separately.
+ */
+export const PLAUSIBLE_EPOCH_MS = 100_000_000_000; // 2001-09-09T01:46:40Z
+
+function isPlausibleEpochMs(ms: number): boolean {
+  return Number.isFinite(ms) && ms >= PLAUSIBLE_EPOCH_MS;
+}
+
+/**
  * Sorts newest-first with UNKNOWN-timestamp entries LAST regardless of
  * chronological direction (unknown entries carry timestamp 0 + the
  * timestampUnknown flag — the sentinel never reaches date formatting).
@@ -98,7 +114,11 @@ export function resolveEventTime(event: {
 }): ResolvedEventTime {
   const pendingServerAck = event.serverTimestamp === null;
   const eventMs = event.startedAt ?? event.clientTimestamp;
-  if (eventMs !== undefined && Number.isFinite(eventMs)) {
+  if (
+    eventMs !== undefined &&
+    Number.isFinite(eventMs) &&
+    isPlausibleEpochMs(eventMs)
+  ) {
     return { ms: eventMs, source: 'event', pendingServerAck };
   }
   const serverMs = event.serverTimestamp?.toMillis();
@@ -113,16 +133,18 @@ function serverMs(
     | { serverTimestamp: Timestamp | null; startedAt?: number; timestamp?: never }
     | { serverTimestamp: Timestamp | null; startedAt?: never; timestamp?: number },
 ): number {
-  // Fallbacks use only real write-time fields: sessions carry startedAt
-  // (SessionSummaryRecord), diary entries carry nothing but the server
-  // timestamp. Deliberately NO Date.now() fallback: a record with no valid
-  // timestamp must be treated as invalid, not silently dated to today.
-  return (
-    entry.serverTimestamp?.toMillis() ??
-    entry.timestamp ??
-    entry.startedAt ??
-    Number.NaN
-  );
+  // Unified with resolveEventTime: EVENT time first (session startedAt /
+  // diary clientTimestamp), CONFIRMED server timestamp as the fallback.
+  // Relative-clock event times (pre-heuristic values from the movement
+  // engine's performance.now() clock) are rejected inside resolveEventTime
+  // and fall back to the server timestamp. No Date.now() fallback: a record
+  // with no valid timestamp is invalid, not silently dated to today.
+  const resolved = resolveEventTime({
+    startedAt: entry.startedAt,
+    clientTimestamp: entry.timestamp,
+    serverTimestamp: entry.serverTimestamp,
+  });
+  return resolved.ms === null ? Number.NaN : resolved.ms;
 }
 
 /**
