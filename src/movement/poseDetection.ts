@@ -184,6 +184,14 @@ export class PoseDetectionEngine {
    * frameId: a caller-supplied video-frame identity, typically
    * `video.currentTime`. Timestamp generation (performance.now-based) is
    * kept separate from frame identity, so both constraints hold at once.
+   *
+   * ANALYSIS LIFECYCLE (uploaded-video pipelines): a source video may be
+   * seeked BACKWARDS (pre-check, then a full pass restarting at t=0), and
+   * a new video starts again at t=0. Source-elapsed time is NOT the
+   * analysis timeline: call `beginAnalysisSession()` before each
+   * independent analysis run (and `endAnalysisSession()` after) to reset
+   * the frame-identity guard while preserving the landmarker. Live-camera
+   * callers never need this (camera time only moves forward).
    */
   detect(video: HTMLVideoElement, frameId: number): PoseLandmarkerResult | null {
     if (!this.landmarker) return null;
@@ -203,6 +211,29 @@ export class PoseDetectionEngine {
       // Transient inference error: skip the frame, keep the loop alive.
       return null;
     }
+  }
+
+  /**
+   * Begin a new ANALYSIS session (uploaded-video pipelines): resets the
+   * frame-identity guard so a fresh video (or a full pass restarting at
+   * t=0 after a pre-check) is processed from its first frame. The
+   * landmarker itself is preserved — no re-initialisation, no model
+   * re-download. The MediaPipe inference clock stays strictly increasing
+   * across sessions (it is performance.now-derived and independent of
+   * source-video time).
+   *
+   * Live-camera callers should NOT call this: camera currentTime only
+   * moves forward and the guard is their duplicate-frame protection.
+   */
+  beginAnalysisSession(): void {
+    this.lastFrameId = -1;
+  }
+
+  /** End an analysis session (symmetry/legibility; a no-op today). */
+  endAnalysisSession(): void {
+    // Frame-identity state intentionally persists: a subsequent live
+    // camera stream starts at currentTime 0 and beginAnalysisSession()
+    // should be used before the next uploaded-video analysis instead.
   }
 
   /** Release MediaPipe resources. Safe to call more than once. */

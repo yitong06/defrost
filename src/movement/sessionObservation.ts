@@ -13,6 +13,7 @@ import {
   extractLandmarkTriple,
   computeShoulderAngle,
 } from './shoulderAngle';
+import { exerciseCapabilities } from './exerciseCapabilities';
 import {
   AngleMeasurement,
   Landmark,
@@ -28,6 +29,15 @@ export interface MovementEngineOptions {
   shoulderSide: ShoulderSide;
   /** Prescribed target in degrees, set only on professional instruction. */
   prescribedTargetDeg: number;
+  /**
+   * Exercise identifier (the movement engine's capability contract:
+   * exerciseCapabilities.ts). When the exercise does not support the
+   * shoulder-abduction angle (e.g. pendulum swing), angle measurement is
+   * SUPPRESSED — observations carry a null angle with an explicit
+   * 'unsupported-exercise' tracking status note — never a misleading
+   * abduction reading, and never a fabricated zero.
+   */
+  exerciseId?: string;
   tracking?: Partial<TrackingConfig>;
 }
 
@@ -35,7 +45,11 @@ export interface MovementEngineOptions {
 let sessionCounter = 0;
 
 export class MovementEngine {
-  private readonly options: Required<Pick<MovementEngineOptions, 'patientId' | 'shoulderSide' | 'prescribedTargetDeg'>>;
+  private readonly options: Required<
+    Pick<MovementEngineOptions, 'patientId' | 'shoulderSide' | 'prescribedTargetDeg'>
+  > & { exerciseId?: string };
+  /** Whether the configured exercise supports the abduction angle. */
+  private readonly angleSupported: boolean;
   private readonly tracking: TrackingConfig;
   private readonly smoother: AngleSmoother;
   private status: SessionStatus = 'idle';
@@ -47,7 +61,10 @@ export class MovementEngine {
       patientId: options.patientId,
       shoulderSide: options.shoulderSide,
       prescribedTargetDeg: options.prescribedTargetDeg,
+      exerciseId: options.exerciseId,
     };
+    this.angleSupported =
+      exerciseCapabilities(options.exerciseId).shoulderAbductionAngle;
     this.tracking = { ...DEFAULT_TRACKING_CONFIG, ...options.tracking };
     this.smoother = new AngleSmoother(this.tracking.smoothingWindow);
   }
@@ -107,7 +124,7 @@ export class MovementEngine {
     );
 
     let angle: AngleMeasurement | null = null;
-    if (visibility.quality.visibleLandmarks) {
+    if (visibility.quality.visibleLandmarks && this.angleSupported) {
       const triple = extractLandmarkTriple(landmarks ?? [], this.options.shoulderSide);
       if (triple) {
         const raw = computeShoulderAngle(triple, videoWidth, videoHeight);
@@ -125,6 +142,9 @@ export class MovementEngine {
       this.smoother.reset();
     }
 
+    // Unsupported exercises: the tracking status stays honest (ok when
+    // landmarks are visible) but the observation's angle is null — the
+    // consumer-side policy (exerciseCapabilities) decides presentation.
     return {
       sessionId: this.sessionId!,
       patientId: this.options.patientId,
