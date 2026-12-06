@@ -21,6 +21,13 @@ export interface PassportSummary {
   exerciseId: string | null; // exercise identity of the summarised history
   baselineAngleDeg: number | null; // initial recorded ability
   prescribedTargetDeg: number | null; // human-entered, professional instruction
+  /**
+   * Where the reported baseline/target came from: 'assessment' (confirmed,
+   * independent) or 'legacy-reference' (a HISTORICAL reference-record value —
+   * never to be labelled or presented as a confirmed physiotherapist-
+   * prescribed target). null alongside null values.
+   */
+  angleValueSource: 'assessment' | 'legacy-reference' | null;
   latestMaxAngleDeg: number | null; // best reach on the most recent active day
   observedChangeDeg: number | null; // latest active day vs first active day
   totalSessions: number;
@@ -75,6 +82,14 @@ export function buildPassportSummary(
     exerciseId: identified?.exerciseId ?? null,
     baselineAngleDeg: effectiveBaseline(scoped[0]),
     prescribedTargetDeg: effectiveTarget(scoped[0]),
+    angleValueSource:
+      scoped[0]?.assessedBaselineDeg !== undefined ||
+      scoped[0]?.assessedTargetDeg !== undefined
+        ? 'assessment'
+        : scoped[0] !== undefined &&
+            (scoped[0].baselineAngle > 0 || scoped[0].prescribedTargetDeg > 0)
+          ? 'legacy-reference'
+          : null,
     latestMaxAngleDeg: angleStats.latestDay?.maxMeasuredAngleDeg ?? null,
     observedChangeDeg: angleStats.observedChangeDeg,
     totalSessions: consistency.totalSessions,

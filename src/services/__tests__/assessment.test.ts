@@ -35,14 +35,16 @@ const {
 }));
 
 vi.mock('firebase/firestore', () => ({
-  doc: vi.fn((...args: unknown[]) => ({ __path: args.join('/') })),
+  // Drop the leading db argument so paths match the seeded document keys
+  // (users/{uid}/assessments/{id}) exactly.
+  doc: vi.fn((...args: unknown[]) => ({ __path: args.slice(1).join('/') })),
   getDoc: vi.fn((ref: { __path: string }) => getDocMock(ref)),
   getDocs: vi.fn(() => getDocsMock()),
   collection: vi.fn((...args: unknown[]) => ({ __path: args.join('/') })),
   setDoc: vi.fn((ref: { __path: string }, data: Record<string, unknown>) => setDocMock(ref, data)),
   deleteDoc: vi.fn((ref: { __path: string }) => deleteDocMock(ref)),
-  runTransaction: vi.fn((db: unknown, fn: (tx: unknown) => Promise<unknown>) =>
-    runTransactionMock(db, fn)),
+  runTransaction: vi.fn((_db: unknown, fn: (tx: unknown) => Promise<unknown>) =>
+    runTransactionMock(fn)),
   serverTimestamp: vi.fn(() => serverTimestampMock()),
 }));
 

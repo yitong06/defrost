@@ -115,7 +115,12 @@ describe.skipIf(!OPT_IN)('assessment + reference bundle emulator suite (manual, 
 
   afterAll(async () => {
     // Best-effort cleanup of this identity's synthetic docs (owner-signed-in).
-    const authMod = await import('firebase/auth');
+    // Guarded: if beforeAll failed (emulator missing, wrong project), the
+    // service bindings may be uninitialised — cleanup must not throw a
+    // second error over the original failure.
+    if (auth === undefined || db === undefined || doc === undefined) return;
+    const authMod = await import('firebase/auth').catch(() => null);
+    if (authMod === null) return;
     if (auth.currentUser) {
       const uid = auth.currentUser.uid;
       for (const path of [

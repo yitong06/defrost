@@ -39,7 +39,9 @@ vi.mock('../firebase', () => ({
 }));
 
 vi.mock('firebase/firestore', () => ({
-  doc: vi.fn((...args: unknown[]) => ({ __path: args.join('/') })),
+  // Drop the leading db argument so paths match the seeded document keys
+  // (users/{uid}/reference/current etc.) exactly.
+  doc: vi.fn((...args: unknown[]) => ({ __path: args.slice(1).join('/') })),
   setDoc: vi.fn((ref: { __path: string }, data: Record<string, unknown>) => setDocMock(ref, data)),
   getDoc: vi.fn((ref: { __path: string }) => getDocMock(ref)),
   writeBatch: vi.fn(() => writeBatchMock()),

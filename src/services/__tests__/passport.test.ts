@@ -167,3 +167,35 @@ describe('buildPassportSummary', () => {
     expect(PASSPORT_DISCLAIMER).toContain('physiotherapist');
   });
 });
+
+describe('angle value source labelling', () => {
+  it('assessment snapshots are labelled as confirmed assessments', () => {
+    const sessions = [
+      session({ serverMs: dayMs(0), assessedBaselineDeg: 70, assessedTargetDeg: 110 }),
+    ];
+    const summary = buildPassportSummary(sessions, []);
+    expect(summary.angleValueSource).toBe('assessment');
+    expect(summary.baselineAngleDeg).toBe(70);
+    expect(summary.prescribedTargetDeg).toBe(110);
+  });
+
+  it('legacy positive values are labelled as HISTORICAL reference values, never confirmed prescriptions', () => {
+    const sessions = [
+      session({ serverMs: dayMs(0), baselineAngle: 65, prescribedTargetDeg: 100 }),
+    ];
+    const summary = buildPassportSummary(sessions, []);
+    expect(summary.angleValueSource).toBe('legacy-reference');
+    expect(summary.prescribedTargetDeg).toBe(100); // shown as historical
+    expect(summary.baselineAngleDeg).toBe(65);
+  });
+
+  it('unavailable values carry no source', () => {
+    const sessions = [
+      session({ serverMs: dayMs(0), baselineAngle: 0, prescribedTargetDeg: 0 }),
+    ];
+    const summary = buildPassportSummary(sessions, []);
+    expect(summary.angleValueSource).toBeNull();
+    expect(summary.baselineAngleDeg).toBeNull();
+    expect(summary.prescribedTargetDeg).toBeNull();
+  });
+});

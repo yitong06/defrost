@@ -405,7 +405,7 @@ describe('assessment-aware target mapping (legacy compat)', () => {
     expect(trend[0]?.prescribedTargetDeg).toBeNull();
   });
 
-  it('legacy POSITIVE targets pass through as reference-recorded values — NOT re-labelled as confirmed', () => {
+  it('legacy POSITIVE targets pass through as HISTORICAL reference values — never labelled as confirmed prescriptions', () => {
     // A positive legacy value is shown (it was human-entered at reference
     // time), but this is the reference record, distinct from a confirmed
     // assessment snapshot: sessions WITH assessedTargetDeg override it.

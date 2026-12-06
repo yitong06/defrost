@@ -115,6 +115,10 @@ line — coordinate if you're mid-edit on that screen).
 - `PassportSummary.exerciseId` added; baseline/target render from the
   assessment snapshots when present, "not advised" when null. Legacy 0
   sentinels render as unavailable, never as confirmed 0° targets.
+- `PassportSummary.angleValueSource` added: `'assessment'` (confirmed) or
+  `'legacy-reference'` (a HISTORICAL reference-record value — the UI must
+  label these as historical, never as confirmed physiotherapist-prescribed
+  targets); null when no values are available.
 
 ## 6. Errors
 
