@@ -1,0 +1,299 @@
+// Member 3 (Yonghee) — unit tests for the bounded in-memory write queue.
+// Firestore is mocked; transient/permanent/ambiguous failure paths, identity
+// binding and duplicate-submission prevention are all exercised.
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const {
+  setDocMock,
+  getDocMock,
+  serverTimestampMock,
+} = vi.hoisted(() => ({
+  setDocMock: vi.fn(),
+  getDocMock: vi.fn(),
+  serverTimestampMock: vi.fn(() => ({ __sentinel: 'serverTimestamp' })),
+}));
+
+vi.mock('firebase/firestore', () => ({
+  doc: vi.fn((...args: unknown[]) => ({ __path: args.slice(1).join('/') })),
+  setDoc: vi.fn((ref: { __path: string }, data: Record<string, unknown>) =>
+    setDocMock(ref, data)),
+  getDoc: vi.fn((ref: { __path: string }) => getDocMock(ref)),
+  serverTimestamp: vi.fn(() => serverTimestampMock()),
+}));
+
+import { WriteQueue, type SaveOutcome } from '../writeQueue';
+
+const UID = 'patient-uid-1';
+
+interface MockDocStore {
+  docs: Map<string, Record<string, unknown>>;
+}
+
+function makeStore(): MockDocStore {
+  return { docs: new Map() };
+}
+
+function storeStore(store: MockDocStore): void {
+  setDocMock.mockReset().mockImplementation(
+    async (ref: { __path: string }, data: Record<string, unknown>) => {
+      if (store.docs.has(ref.__path)) {
+        throw Object.assign(new Error('exists'), { code: 'permission-denied' });
+      }
+      store.docs.set(ref.__path, data);
+    },
+  );
+  getDocMock.mockReset().mockImplementation(async (ref: { __path: string }) => ({
+    exists: () => store.docs.has(ref.__path),
+    data: () => store.docs.get(ref.__path),
+  }));
+}
+
+function diaryPayload(clientTimestamp = 1_000): Record<string, unknown> {
+  return {
+    painBefore: 4,
+    painAfter: null,
+    activities: {},
+    stopConditionReported: false,
+    clientTimestamp,
+  };
+}
+
+function sessionPayload(): Record<string, unknown> {
+  return {
+    sessionId: 'session-1',
+    shoulderSide: 'right',
+    maxMeasuredAngleDeg: 80,
+    baselineAngle: 70,
+    prescribedTargetDeg: 0,
+    pauseCount: 0,
+    wasStoppedEarly: false,
+    startedAt: 1_000,
+    endedAt: 61_000,
+    durationSec: 60,
+    validFrameRatio: 0.9,
+  };
+}
+
+let currentUid: string | null;
+let store: MockDocStore;
+let queue: WriteQueue;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  currentUid = UID;
+  store = makeStore();
+  storeStore(store);
+  queue = new WriteQueue({ db: {} as never, currentUid: () => currentUid });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+async function enqueueDiary(recordId = 'diary-1', payload = diaryPayload()): Promise<SaveOutcome> {
+  return queue.enqueue({
+    kind: 'diary',
+    uid: UID,
+    recordId,
+    payload: payload as never,
+  });
+}
+
+describe('successful writes', () => {
+  it('saves on the first attempt under the stable record id', async () => {
+    const outcome = await enqueueDiary();
+    expect(outcome.status).toBe('saved');
+    expect(store.docs.has(`users/${UID}/painDiary/diary-1`)).toBe(true);
+    expect(setDocMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('transient failures', () => {
+  it('retries a transient network failure with backoff and eventually saves', async () => {
+    const original = setDocMock.getMockImplementation();
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    }).mockImplementation(original as never);
+
+    const first = await enqueueDiary();
+    expect(first.status).toBe('pending');
+
+    await vi.advanceTimersByTimeAsync(600); // first backoff elapsed
+    // The scheduled flush retried and saved.
+    expect(store.docs.has(`users/${UID}/painDiary/diary-1`)).toBe(true);
+  });
+
+  it('bounded retry: gives up permanently after MAX_ATTEMPTS transient failures', async () => {
+    setDocMock.mockReset().mockImplementation(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    });
+    const first = await enqueueDiary();
+    expect(first.status).toBe('pending');
+
+    await vi.advanceTimersByTimeAsync(600);
+    await vi.advanceTimersByTimeAsync(2500);
+    // After the bounded retries, the ambiguous resolution runs: the document
+    // does not exist → permanent failure (surfaced, never silently dropped).
+    const outcomes = queue.pendingFor(UID);
+    // The queue entry is resolved via resolveAmbiguous → removed; nothing pending.
+    expect(outcomes).toHaveLength(0);
+    expect(store.docs.size).toBe(0);
+  });
+});
+
+describe('ambiguous commit resolution', () => {
+  it('an identical existing record is recognised as SAVED (no overwrite)', async () => {
+    // The document already exists on the "server" with the same payload
+    // (server timestamp excluded from comparison).
+    store.docs.set(`users/${UID}/painDiary/diary-1`, {
+      ...diaryPayload(),
+      serverTimestamp: { toMillis: () => 5_000 },
+    });
+    // The write fails ambiguously AFTER the SDK accepted it.
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('ambiguous'), { code: 'unknown-code' });
+    }).mockImplementation(async () => {
+      throw new Error('unreachable');
+    });
+
+    const outcome = await enqueueDiary('diary-1');
+    expect(outcome.status).toBe('saved');
+    // The stored payload was NOT overwritten (server timestamp preserved).
+    expect(
+      (store.docs.get(`users/${UID}/painDiary/diary-1`) as { serverTimestamp?: unknown })
+        .serverTimestamp,
+    ).toEqual({ toMillis: expect.any(Function) });
+  });
+
+  it('a CONFLICTING record with the same id is a permanent failure, never overwritten', async () => {
+    store.docs.set(`users/${UID}/painDiary/diary-1`, {
+      ...diaryPayload(999_999), // DIFFERENT payload
+      serverTimestamp: { toMillis: () => 5_000 },
+    });
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('ambiguous'), { code: 'unknown-code' });
+    });
+
+    const outcome = await enqueueDiary('diary-1');
+    expect(outcome.status).toBe('failed');
+    if (outcome.status === 'failed') {
+      expect(outcome.permanent).toBe(true);
+      expect(outcome.reason).toMatch(/different record/i);
+    }
+    // The conflicting payload was NOT overwritten.
+    expect(
+      (store.docs.get(`users/${UID}/painDiary/diary-1`) as { clientTimestamp?: number })
+        .clientTimestamp,
+    ).toBe(999_999);
+  });
+
+  it('a document that truly does not exist resolves as a permanent failure', async () => {
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('ambiguous'), { code: 'unknown-code' });
+    });
+    const outcome = await enqueueDiary('diary-missing');
+    expect(outcome.status).toBe('failed');
+    if (outcome.status === 'failed') {
+      expect(outcome.permanent).toBe(true);
+    }
+  });
+});
+
+describe('permission-denied is never retried', () => {
+  it('permanent failure surfaces immediately with no retry attempts', async () => {
+    let calls = 0;
+    setDocMock.mockReset().mockImplementation(async () => {
+      calls += 1;
+      throw Object.assign(new Error('denied'), { code: 'permission-denied' });
+    });
+    // No document exists → resolution is a permanent failure.
+    const outcome = await enqueueDiary();
+    expect(outcome.status).toBe('failed');
+    if (outcome.status === 'failed') {
+      expect(outcome.permanent).toBe(true);
+      expect(outcome.reason).toMatch(/could not be saved/i);
+    }
+    expect(calls).toBe(1); // NO retries for permission-denied
+  });
+});
+
+describe('duplicate-submission prevention', () => {
+  it('an operation already awaiting acknowledgement is never resubmitted', async () => {
+    let resolveWrite: () => void = () => {};
+    setDocMock.mockReset().mockImplementation(
+      () => new Promise<void>((resolve) => { resolveWrite = resolve; }),
+    );
+    const first = enqueueDiary();
+    // While unresolved, a second submission for the SAME record id is
+    // refused as pending without touching Firestore again.
+    const second = await enqueueDiary();
+    expect(second.status).toBe('pending');
+    expect(setDocMock).toHaveBeenCalledTimes(1);
+    resolveWrite();
+    const outcome = await first;
+    expect(outcome.status).toBe('saved');
+  });
+
+  it('concurrent flush operations are single-flight (no duplicate submissions)', async () => {
+    setDocMock.mockReset().mockImplementation(async (ref: { __path: string }, data: Record<string, unknown>) => {
+      store.docs.set(ref.__path, data);
+    });
+    // Seed a pending write by a transient failure, then two flushes race.
+    const original = setDocMock.getMockImplementation();
+    setDocMock.mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    });
+    await enqueueDiary();
+    setDocMock.mockImplementation(original as never);
+
+    await Promise.all([queue.flush(), queue.flush()]);
+    // Exactly one retry submission happened (the second flush was a no-op).
+    expect(setDocMock).toHaveBeenCalledTimes(2); // initial + one retry
+  });
+});
+
+describe('identity binding', () => {
+  it('cross-account retry prevention: identity change fails the write, nothing replayed', async () => {
+    const original = setDocMock.getMockImplementation();
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    }).mockImplementation(original as never);
+
+    const first = await enqueueDiary();
+    expect(first.status).toBe('pending');
+
+    // The patient switches accounts before the retry fires.
+    currentUid = 'someone-else';
+    await vi.advanceTimersByTimeAsync(600);
+    // The pending write was dropped (not replayed under the new identity).
+    expect(store.docs.size).toBe(0);
+    expect(queue.pendingFor('someone-else')).toHaveLength(0);
+    currentUid = UID;
+  });
+
+  it('guest upgrade with the SAME uid keeps pending writes replaying to the same subtree', async () => {
+    const original = setDocMock.getMockImplementation();
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    }).mockImplementation(original as never);
+
+    await enqueueDiary();
+    // Upgrade: uid unchanged (linkWithCredential) — still "signed in" as the
+    // same uid, so the retry succeeds on the same subtree.
+    await vi.advanceTimersByTimeAsync(600);
+    expect(store.docs.has(`users/${UID}/painDiary/diary-1`)).toBe(true);
+  });
+
+  it('purgeAll removes sensitive payloads on logout', async () => {
+    const original = setDocMock.getMockImplementation();
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline'), { code: 'unavailable' });
+    }).mockImplementation(original as never);
+    await enqueueDiary();
+    expect(queue.pendingFor(UID)).toHaveLength(1);
+
+    queue.purgeAll();
+    expect(queue.pendingFor(UID)).toHaveLength(0);
+  });
+});

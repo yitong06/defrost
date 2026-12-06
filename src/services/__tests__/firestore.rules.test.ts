@@ -231,6 +231,61 @@ describe('existing rules regression (static reference, sessions, diary)', () => 
     await assertSucceeds(db.doc('users/uid-a/painDiary/first').set(entry));
   });
 
+  it('NEW diary entries with clientTimestamp validate; legacy ones still do', async () => {
+    const db = owner('uid-a').firestore();
+    // New-style entry carrying the event time captured at check-in.
+    await assertSucceeds(
+      db.doc('users/uid-a/painDiary/with-client-ts').set({
+        painBefore: 4,
+        painAfter: null,
+        activities: {},
+        stopConditionReported: false,
+        clientTimestamp: Date.now(),
+        serverTimestamp: serverTimestamp(),
+      }),
+    );
+    // Legacy entry WITHOUT clientTimestamp still validates (backward compat).
+    await assertSucceeds(
+      db.doc('users/uid-a/painDiary/legacy-no-ts').set({
+        painBefore: 3,
+        painAfter: null,
+        activities: {},
+        stopConditionReported: false,
+        serverTimestamp: serverTimestamp(),
+      }),
+    );
+    // An INVALID clientTimestamp (non-positive) is rejected.
+    await assertFails(
+      db.doc('users/uid-a/painDiary/bad-ts').set({
+        painBefore: 3,
+        painAfter: null,
+        activities: {},
+        stopConditionReported: false,
+        clientTimestamp: 0,
+        serverTimestamp: serverTimestamp(),
+      }),
+    );
+    // Cleanup.
+    await db.doc('users/uid-a/painDiary/with-client-ts').delete();
+    await db.doc('users/uid-a/painDiary/legacy-no-ts').delete();
+  });
+
+  it('diary entries remain immutable: updates are denied even with clientTimestamp', async () => {
+    const db = owner('uid-a').firestore();
+    await db.doc('users/uid-a/painDiary/immutable').set({
+      painBefore: 3,
+      painAfter: null,
+      activities: {},
+      stopConditionReported: false,
+      clientTimestamp: Date.now(),
+      serverTimestamp: serverTimestamp(),
+    });
+    await assertFails(
+      db.doc('users/uid-a/painDiary/immutable').update({ painBefore: 5 }),
+    );
+    await db.doc('users/uid-a/painDiary/immutable').delete();
+  });
+
   it('session updates remain prohibited (regression)', async () => {
     const setup = owner('uid-a').firestore();
     const summary = {
