@@ -17,7 +17,6 @@
 import {
   collection,
   doc,
-  addDoc,
   setDoc,
   getDoc,
   getDocs,
@@ -95,15 +94,20 @@ export async function getActiveReference(): Promise<ReferencePoseRecord | null> 
 // Pass null-safe data only: do not call for empty sessions (no valid frames).
 // ---------------------------------------------------------------------------
 
+/**
+ * Saves one session summary under a STABLE document id (the session's own
+ * sessionId) so retries are idempotent — a repeated write lands on the same
+ * document instead of duplicating the record. Returns the record id.
+ */
 export async function saveSessionSummary(
   summary: SessionSummaryRecord,
 ): Promise<string> {
   const uid = requireUid();
-  const ref = await addDoc(collection(db, 'users', uid, 'sessions'), {
+  await setDoc(doc(db, 'users', uid, 'sessions', summary.sessionId), {
     ...summary,
     serverTimestamp: serverTimestamp(),
   });
-  return ref.id;
+  return summary.sessionId;
 }
 
 /** Newest-first session summaries, up to maxCount — dashboard and passport. */
@@ -127,13 +131,35 @@ export async function getSessionHistory(
 // Pain diary + daily-life activity check-ins — one entry per diary save.
 // ---------------------------------------------------------------------------
 
-export async function savePainDiaryEntry(entry: PainDiaryEntry): Promise<string> {
+/**
+ * Saves one diary entry under a record id generated ONCE at capture time
+ * (uuid) so retries are idempotent. The caller supplies the id via
+ * entry.clientTimestamp's companion (see newDiaryRecordId); entries without
+ * one fall back to a fresh uuid (non-retryable legacy path).
+ */
+export async function savePainDiaryEntry(
+  entry: PainDiaryEntry,
+  recordId?: string,
+): Promise<string> {
   const uid = requireUid();
-  const ref = await addDoc(collection(db, 'users', uid, 'painDiary'), {
+  const id = recordId ?? newDiaryRecordId();
+  await setDoc(doc(db, 'users', uid, 'painDiary', id), {
     ...entry,
     serverTimestamp: serverTimestamp(),
   });
-  return ref.id;
+  return id;
+}
+
+/** Capture-time diary record id (uuid) — generated once, retained across
+ * retries so a retried write lands on the same document. */
+export function newDiaryRecordId(): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    return cryptoApi.randomUUID();
+  }
+  // Fallback for environments without crypto.randomUUID (older browsers):
+  // time + random suffix, still unique per capture.
+  return `diary-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export async function getPainDiaryHistory(
@@ -159,4 +185,10 @@ export interface PainDiaryEntry {
   /** Stop condition / concerning pain reported at check-in time. */
   stopConditionReported: boolean;
   note?: string;
+  /**
+   * EVENT time (epoch ms) captured at check-in — the diary's original
+   * patient history time, distinct from the server's acknowledgement
+   * timestamp. Required on new entries; legacy documents lack it.
+   */
+  clientTimestamp?: number;
 }

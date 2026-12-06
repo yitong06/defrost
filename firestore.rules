@@ -186,12 +186,18 @@ service cloud.firestore {
           && newDocHasOnly([
             'painBefore', 'painAfter', 'activities',
             'stopConditionReported', 'note', 'serverTimestamp',
+            // Optional event time captured at check-in (new entries);
+            // legacy documents omit it and still validate.
+            'clientTimestamp',
           ])
           && isPainScore(request.resource.data.painBefore)
           && isPainScore(request.resource.data.painAfter)
           && request.resource.data.activities is map
           && request.resource.data.stopConditionReported is bool
           && optionalString(request.resource.data, 'note')
+          && (!('clientTimestamp' in request.resource.data)
+              || (request.resource.data.clientTimestamp is number
+                  && request.resource.data.clientTimestamp > 0))
           && isServerTimestampSentinel();
         allow delete: if isOwnPatientData(userId); // owner privacy deletion
         allow update: if false; // diary history is immutable

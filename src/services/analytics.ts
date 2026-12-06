@@ -53,6 +53,61 @@ function dayOf(ms: number): string {
   return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
+/**
+ * Sorts newest-first with UNKNOWN-timestamp entries LAST regardless of
+ * chronological direction (unknown entries carry timestamp 0 + the
+ * timestampUnknown flag — the sentinel never reaches date formatting).
+ * Shared by the Firebase and mock adapters; dependency-free and unit-tested
+ * directly.
+ */
+export function sortUnknownLast<T extends { timestamp: number; timestampUnknown?: boolean }>(
+  entries: T[],
+): T[] {
+  return [...entries].sort((a, b) => {
+    const aUnknown = a.timestampUnknown === true;
+    const bUnknown = b.timestampUnknown === true;
+    if (aUnknown !== bUnknown) return aUnknown ? 1 : -1;
+    return b.timestamp - a.timestamp;
+  });
+}
+
+/**
+ * The timestamp policy used everywhere patient history is ordered
+ * (docs/backend-reliability.md):
+ * - EVENT time (the record's own reliable original timestamp) is the
+ *   patient-history time: sessions use startedAt, diary entries use the
+ *   check-in clientTimestamp.
+ * - The CONFIRMED server timestamp is the legacy fallback where the event
+ *   time is unavailable.
+ * - A PENDING server timestamp (null locally) is never confused with a
+ *   confirmed one; `pendingServerAck` tracks it separately.
+ * - Unknown (neither available) is explicit: ms === null — never
+ *   Date.now(), so records never appear as newly recorded entries.
+ */
+export interface ResolvedEventTime {
+  ms: number | null;
+  source: 'event' | 'server' | 'unknown';
+  /** True when the server has not yet acknowledged (timestamp pending). */
+  pendingServerAck: boolean;
+}
+
+export function resolveEventTime(event: {
+  startedAt?: number;
+  clientTimestamp?: number;
+  serverTimestamp: Timestamp | null;
+}): ResolvedEventTime {
+  const pendingServerAck = event.serverTimestamp === null;
+  const eventMs = event.startedAt ?? event.clientTimestamp;
+  if (eventMs !== undefined && Number.isFinite(eventMs)) {
+    return { ms: eventMs, source: 'event', pendingServerAck };
+  }
+  const serverMs = event.serverTimestamp?.toMillis();
+  if (serverMs !== undefined && Number.isFinite(serverMs)) {
+    return { ms: serverMs, source: 'server', pendingServerAck };
+  }
+  return { ms: null, source: 'unknown', pendingServerAck };
+}
+
 function serverMs(
   entry:
     | { serverTimestamp: Timestamp | null; startedAt?: number; timestamp?: never }

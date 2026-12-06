@@ -1,5 +1,7 @@
 import { parseReference, serialiseReference } from '../movement/referenceRecording';
 import type { DataApi, PainEntry, SessionSummaryEntry } from '../types/ui';
+import type { SaveOutcome } from '../services/writeQueue';
+import { sortUnknownLast } from '../services/analytics';
 import type { ReferencePoseRecord, ShoulderSide } from '../movement/types';
 import type { PatientAssessment } from '../services/assessment';
 import type { ReferenceBundle } from '../services/referencePersistence';
@@ -42,11 +44,12 @@ export function createMockDataApi(): DataApi {
   }
 
   return {
-    async savePainEntry(entry: PainEntry): Promise<void> {
+    async savePainEntry(entry: PainEntry): Promise<SaveOutcome> {
       entries.push(entry);
+      return { status: 'saved', recordId: `mock-${entries.length}` };
     },
     async listPainEntries(): Promise<PainEntry[]> {
-      return [...entries].sort((a, b) => b.timestamp - a.timestamp);
+      return sortUnknownLast(entries);
     },
     async saveReferencePose(reference: ReferencePoseRecord): Promise<void> {
       // Mock-only local persistence so the reference survives a page
@@ -63,7 +66,7 @@ export function createMockDataApi(): DataApi {
       window.localStorage.removeItem(REFERENCE_STORAGE_KEY);
     },
 
-    async saveSessionSummary(summary: SessionSummaryEntry): Promise<void> {
+    async saveSessionSummary(summary: SessionSummaryEntry): Promise<SaveOutcome> {
       // Mock-only local persistence so session history survives a page
       // refresh; the backend implementation replaces this.
       sessions.push(summary);
@@ -71,9 +74,10 @@ export function createMockDataApi(): DataApi {
         SESSIONS_STORAGE_KEY,
         JSON.stringify(sessions.slice(-200)),
       );
+      return { status: 'saved', recordId: summary.sessionId };
     },
     async listSessionSummaries(): Promise<SessionSummaryEntry[]> {
-      return [...sessions].sort((a, b) => b.timestamp - a.timestamp);
+      return sortUnknownLast(sessions);
     },
 
     async getAssessment(exerciseId, shoulderSide): Promise<PatientAssessment | null> {

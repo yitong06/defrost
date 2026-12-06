@@ -19,7 +19,14 @@ export interface PainEntry {
  */
 export interface SessionSummaryEntry {
   sessionId: string;
+  /**
+   * EVENT time (session start / check-in capture) with the confirmed
+   * server timestamp as legacy fallback. `timestampUnknown` is true when
+   * neither exists (legacy edge) — sort last, render "time unknown",
+   * never "just now".
+   */
   timestamp: number;
+  timestampUnknown?: boolean;
   shoulderSide: 'left' | 'right';
   /** Best valid reach this session; null if tracking never succeeded. */
   maxMeasuredAngleDeg: number | null;
@@ -48,9 +55,10 @@ export interface SessionSummaryEntry {
 }
 
 import type { ReferencePoseRecord } from '../movement/types';
+import type { SaveOutcome } from '../services/writeQueue';
 
 export interface DataApi {
-  savePainEntry(entry: PainEntry): Promise<void>;
+  savePainEntry(entry: PainEntry): Promise<SaveOutcome>;
   listPainEntries(): Promise<PainEntry[]>;
   /** Store the single active reference pose (replaces any previous one). */
   saveReferencePose(reference: ReferencePoseRecord): Promise<void>;
@@ -60,7 +68,7 @@ export interface DataApi {
   deleteReferencePose(): Promise<void>;
   /** Persist one completed session's summary (empty sessions are skipped
    * by the caller). Timestamps are epoch ms. */
-  saveSessionSummary(summary: SessionSummaryEntry): Promise<void>;
+  saveSessionSummary(summary: SessionSummaryEntry): Promise<SaveOutcome>;
   /** Newest-first completed session summaries. */
   listSessionSummaries(): Promise<SessionSummaryEntry[]>;
   /** The patient's assessment for one exercise+side, or null when none. */
