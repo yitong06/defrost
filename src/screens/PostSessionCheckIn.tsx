@@ -16,6 +16,9 @@ interface PostSessionCheckInProps {
     durationSec: number;
     prescribedTargetDeg: number;
   } | null;
+  /** Outcome of the session-summary save (backend-reliability contract):
+   * saved / pending (auto-retrying) / failed. Drives the banner. */
+  saveOutcome: 'saved' | 'pending' | 'failed' | null;
   onDone: () => void;
   onStopCondition: () => void;
 }
@@ -27,7 +30,7 @@ const ACTIVITIES: { key: string; label: string }[] = [
   { key: 'washingBack', label: 'Washing your back' },
 ];
 
-export function PostSessionCheckIn({ lastSummary, onDone, onStopCondition }: PostSessionCheckInProps) {
+export function PostSessionCheckIn({ lastSummary, saveOutcome, onDone, onStopCondition }: PostSessionCheckInProps) {
   const dataApi = useDataApi();
   const [painAfter, setPainAfter] = useState(3);
   const [difficulty, setDifficulty] = useState<boolean | null>(null);
@@ -35,12 +38,20 @@ export function PostSessionCheckIn({ lastSummary, onDone, onStopCondition }: Pos
   const [stopCondition, setStopCondition] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  // Diary entry outcome: pending (auto-retrying) must be shown honestly.
+  const [diaryOutcome, setDiaryOutcome] = useState<'saved' | 'pending' | 'failed' | null>(
+    null,
+  );
 
   const canSubmit = difficulty !== null && stopCondition !== null && !saving;
 
   function handleSubmit() {
     if (!canSubmit) return;
     setSaving(true);
+    // SaveOutcome contract: 'pending' means the queue is retrying with
+    // backoff (the entry WILL land unless it terminally fails); only a
+    // permanent failure is reported as such. Never claim success that
+    // didn't happen (backend-reliability doc §1).
     void dataApi
       .savePainEntry({
         timestamp: Date.now(),
@@ -51,9 +62,13 @@ export function PostSessionCheckIn({ lastSummary, onDone, onStopCondition }: Pos
         // (previously collected in the UI but discarded by the adapter).
         activities,
       })
+      .then((outcome) => {
+        setDiaryOutcome(outcome.status);
+      })
       .catch(() => {
-        // The diary entry is best-effort: the session summary itself is
-        // already saved; surface nothing scary for a diary write failure.
+        // Defensive: the outcome contract means rejections are rare, but
+        // never fabricate success either.
+        setDiaryOutcome('failed');
       })
       .finally(() => {
         setSaved(true);
@@ -73,6 +88,18 @@ export function PostSessionCheckIn({ lastSummary, onDone, onStopCondition }: Pos
             Well done. Your session and check-in are recorded. You can review them any
             time in My progress.
           </p>
+          {diaryOutcome === 'pending' && (
+            <p className="mt-3 text-base text-sky-700">
+              Your check-in is still being sent — the connection is slow, so we are
+              retrying automatically.
+            </p>
+          )}
+          {diaryOutcome === 'failed' && (
+            <p className="mt-3 text-base text-amber-700">
+              Your check-in could not be saved. Please check your connection and try
+              again from the pain diary.
+            </p>
+          )}
         </Card>
         <Button onClick={onDone} className="mt-8 bg-sky-700 text-white hover:bg-sky-800">
           Back to Home
@@ -84,6 +111,25 @@ export function PostSessionCheckIn({ lastSummary, onDone, onStopCondition }: Pos
   return (
     <div>
       <h1 className="text-4xl font-bold text-slate-800">Session summary</h1>
+      {saveOutcome && saveOutcome !== 'saved' && (
+        <Card
+          className={`mt-6 border-l-4 ${
+            saveOutcome === 'pending' ? 'border-sky-400' : 'border-amber-400'
+          }`}
+        >
+          {saveOutcome === 'pending' ? (
+            <p className="text-lg text-sky-700">
+              Saving your session — the connection is slow, so we are retrying
+              automatically. You can continue below.
+            </p>
+          ) : (
+            <p className="text-lg text-amber-700">
+              Your session record could not be saved. Please check your connection — the
+              check-in below still works, and completing it may help identify the problem.
+            </p>
+          )}
+        </Card>
+      )}
       {lastSummary ? (
         <Card className="mt-6">
           <p className="text-lg text-slate-700">

@@ -12,6 +12,7 @@ import { LandmarkSmoother } from '../movement/oneEuroFilter';
 import { SessionAggregator } from '../movement/sessionAggregation';
 import { PositioningGuide } from '../movement/positioningGuidance';
 import { isMeasurementFresh } from '../movement/measurementFreshness';
+import { exerciseMeasurementPolicy } from '../movement/exerciseCapabilities';
 import { useVoiceGuide } from '../hooks/useVoiceGuide';
 import type {
   Landmark,
@@ -26,13 +27,30 @@ import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { DemoVideoPlayer } from '../components/DemoVideoPlayer';
 
+/** The active session's exercise identity (D3 — per-exercise analytics). */
+export interface SessionExercise {
+  exerciseId: string;
+  shoulderSide: 'left' | 'right';
+  /** Human-readable name for the session screen. */
+  name: string;
+}
+
 interface CameraScreenProps {
+  /** The gate-approved active reference (already gated by the caller). */
   reference: ReferencePoseRecord | null;
+  /** The gate-approved active sequence (already gated by the caller). */
   sequence: MovementReferenceSequence | null;
   referenceVideoUrl: string | null;
   /** Small standard exercise demonstration clip (optional). */
   demoVideoUrl: string | null;
+  /** The exercise identity for this session (D1/D3 wiring). */
+  exercise: SessionExercise;
+  /** Pre-fetched assessment snapshots for this exercise+side (D3). */
+  assessedBaselineDeg: number | null;
+  assessedTargetDeg: number | null;
   onSessionEnd: (summary: SessionSummaryEntry | null) => void;
+  /** Save outcome of the just-ended session's summary (banner states). */
+  onSessionSaveOutcome: (status: 'saved' | 'pending' | 'failed') => void;
   onBackToHome: () => void;
   onSetUpReference: () => void;
 }
@@ -66,7 +84,11 @@ export function CameraScreen({
   sequence,
   referenceVideoUrl,
   demoVideoUrl,
+  exercise,
+  assessedBaselineDeg,
+  assessedTargetDeg,
   onSessionEnd,
+  onSessionSaveOutcome,
   onBackToHome,
   onSetUpReference,
 }: CameraScreenProps) {
@@ -115,6 +137,10 @@ export function CameraScreen({
   // The patient's own guide play/pause choice, preserved across a session
   // pause (which always freezes the guide) and restored on resume.
   const guideWantedRef = useRef(true);
+  // The exercise measurement policy mirrors the exercise prop into a ref
+  // so finishSession (a plain function over refs) honours it exactly.
+  const measurementPolicyRef = useRef(exerciseMeasurementPolicy(exercise.exerciseId));
+  measurementPolicyRef.current = exerciseMeasurementPolicy(exercise.exerciseId);
   // Whether the animated guide is playing (pause/restart control).
   const [playbackPlaying, setPlaybackPlaying] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -151,13 +177,16 @@ export function CameraScreen({
         voice.speakGuidance(guidance.id);
       }
       // Target reached: spoken ONCE per session, on the first valid
-      // measurement that meets the prescribed target.
+      // measurement that meets the prescribed target. Guard on the target
+      // being SET (patient-assessment contract): null or 0 must never
+      // trigger guidance (integration doc §2).
       const angle = observation.angle?.valueDeg;
       const target = observation.targetAtSession;
       if (
         angle !== null &&
         angle !== undefined &&
         Number.isFinite(angle) &&
+        target !== null &&
         target > 0 &&
         angle >= target &&
         !targetSpokenRef.current
@@ -224,15 +253,18 @@ export function CameraScreen({
 
         const movement = new MovementEngine({
           patientId: 'local-patient',
-          shoulderSide: reference?.shoulderSide ?? 'right',
+          // The ACTUAL exercise identity (D1): the engine suppresses
+          // abduction-angle measurement for unsupported exercises.
+          exerciseId: exercise.exerciseId,
+          shoulderSide: exercise.shoulderSide,
           prescribedTargetDeg: reference?.prescribedTargetDeg ?? 0,
         });
         movementRef.current = movement;
         movement.start();
         smootherRef.current = new LandmarkSmoother();
         aggregatorRef.current = new SessionAggregator();
-        aggregatorRef.current.bindShoulderSide(reference?.shoulderSide ?? 'right');
-        guideRef.current = new PositioningGuide(reference?.shoulderSide ?? 'right');
+        aggregatorRef.current.bindShoulderSide(exercise.shoulderSide);
+        guideRef.current = new PositioningGuide(exercise.shoulderSide);
 
         const loop = new MovementLoop({
           video,
@@ -429,10 +461,22 @@ export function CameraScreen({
       ? {
           sessionId: summary.sessionId,
           timestamp: Date.now(),
+          // Per-exercise identity (D3): analytics and the passport scope
+          // by exercise+side; without this, pendulum sessions would mix
+          // into abduction histories.
+          exerciseId: exercise.exerciseId,
           shoulderSide: summary.shoulderSide,
-          maxMeasuredAngleDeg: summary.maxMeasuredAngleDeg,
+          // Engine policy already nulls angles for unsupported exercises
+          // (never 0); persistMaxAngle honours the same contract.
+          maxMeasuredAngleDeg: measurementPolicyRef.current.persistMaxAngle
+            ? summary.maxMeasuredAngleDeg
+            : null,
           baselineAngle: reference?.baselineAngle ?? 0,
           prescribedTargetDeg: summary.prescribedTargetDeg,
+          // Assessment snapshots at session time (integration doc §2):
+          // null = not established for this exercise+side.
+          assessedBaselineDeg,
+          assessedTargetDeg,
           pauseCount: summary.pauseCount,
           wasStoppedEarly: stoppedEarly,
           // Persisted times are EPOCH wall clock (patient history,
@@ -447,13 +491,13 @@ export function CameraScreen({
 
     const land = () => onSessionEnd(entry);
     if (entry) {
+      // SaveOutcome contract (backend-reliability.md): never swallow the
+      // outcome — saved/pending/failed drive the post-session banner via
+      // onSessionSaveOutcome; pending resolves through the subscription.
       void dataApi
         .saveSessionSummary(entry)
-        .catch(() => {
-          // The summary is the record of the session: a failed save is
-          // surfaced by the post-session screen's data load, not here —
-          // the patient should still land somewhere coherent.
-        })
+        .then((outcome) => onSessionSaveOutcome(outcome.status))
+        .catch(() => onSessionSaveOutcome('failed'))
         .finally(land);
     } else {
       land();
@@ -501,29 +545,41 @@ export function CameraScreen({
     );
   }
 
-  const comparison = buildMovementComparison(
-    currentAngle === null
-      ? null
-      : { valueDeg: currentAngle, isEstimate: true, timestamp: Date.now() },
-    reference,
-    trackingQuality,
-  );
+  // Exercise measurement policy (D1): abduction-derived display is honest
+  // per exercise — pendulum/unknown sessions show tracking and duration
+  // but NO angle card, target guidance or comparison (never 0°).
+  const measurementPolicy = exerciseMeasurementPolicy(exercise.exerciseId);
 
-  const baselineLabel =
-    comparison.baselineAngleDeg === null
+  const comparison = measurementPolicy.abductionTargetGuidance
+    ? buildMovementComparison(
+        currentAngle === null
+          ? null
+          : { valueDeg: currentAngle, isEstimate: true, timestamp: Date.now() },
+        reference,
+        trackingQuality,
+      )
+    : null;
+
+  const baselineLabel = !measurementPolicy.abductionTargetGuidance
+    ? '—'
+    : comparison?.baselineAngleDeg === null
       ? 'Not set yet'
-      : formatAngle(comparison.baselineAngleDeg);
+      : formatAngle(comparison?.baselineAngleDeg ?? null);
   // Provenance: the target is HUMAN-ENTERED from professional instruction
   // — 0/null means no physio-given target and is never invented here.
-  const targetLabel =
-    comparison.prescribedTargetDeg === null || comparison.prescribedTargetDeg <= 0
+  const targetLabel = !measurementPolicy.abductionTargetGuidance
+    ? '—'
+    : comparison?.prescribedTargetDeg === null || (comparison?.prescribedTargetDeg ?? 0) <= 0
       ? 'Not set'
-      : formatAngle(comparison.prescribedTargetDeg);
-  const targetSubLabel =
-    comparison.prescribedTargetDeg === null || comparison.prescribedTargetDeg <= 0
+      : formatAngle(comparison!.prescribedTargetDeg);
+  const targetSubLabel = !measurementPolicy.abductionTargetGuidance
+    ? 'not measured for this exercise'
+    : comparison?.prescribedTargetDeg === null || (comparison?.prescribedTargetDeg ?? 0) <= 0
       ? 'your physio will advise'
       : 'from your physio';
-  const baselineSubLabel = reference
+  const baselineSubLabel = !measurementPolicy.abductionTargetGuidance
+    ? 'not measured for this exercise'
+    : reference
     ? reference.baselineAngle > 0
       ? 'at your setup'
       : 'measured at your first session'
@@ -611,16 +667,30 @@ export function CameraScreen({
           </div>
         </div>
         <div className="flex w-full flex-col gap-4 lg:w-1/3">
-          <Card>
-            <p className="text-base uppercase tracking-wide text-slate-500">Baseline</p>
-            <p className="mt-1 text-3xl font-semibold text-slate-800">{baselineLabel}</p>
-            <p className="text-base text-slate-500">{baselineSubLabel}</p>
-          </Card>
-          <Card>
-            <p className="text-base uppercase tracking-wide text-slate-500">Target</p>
-            <p className="mt-1 text-3xl font-semibold text-slate-800">{targetLabel}</p>
-            <p className="text-base text-slate-500">{targetSubLabel}</p>
-          </Card>
+          {measurementPolicy.displayAngle ? (
+            <>
+              <Card>
+                <p className="text-base uppercase tracking-wide text-slate-500">Baseline</p>
+                <p className="mt-1 text-3xl font-semibold text-slate-800">{baselineLabel}</p>
+                <p className="text-base text-slate-500">{baselineSubLabel}</p>
+              </Card>
+              <Card>
+                <p className="text-base uppercase tracking-wide text-slate-500">Target</p>
+                <p className="mt-1 text-3xl font-semibold text-slate-800">{targetLabel}</p>
+                <p className="text-base text-slate-500">{targetSubLabel}</p>
+              </Card>
+            </>
+          ) : (
+            <Card>
+              <p className="text-base uppercase tracking-wide text-slate-500">
+                {exercise.name}
+              </p>
+              <p className="mt-1 text-lg text-slate-600">
+                Live tracking, session duration and pain monitoring are active. Angle
+                measurement is not part of this exercise.
+              </p>
+            </Card>
+          )}
           <Card>
             <p className="text-base uppercase tracking-wide text-slate-500">Current</p>
             <p className="mt-1 text-3xl font-semibold text-sky-700">

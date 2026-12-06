@@ -21,7 +21,6 @@ import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { drawSkeleton } from '../movement/skeletonRenderer';
 import { useDataApi } from '../DataApiContext';
-import { saveMovementSequence, deleteMovementSequence } from '../services/movementSequence';
 import { AuthError, ensureSignedIn } from '../services/auth';
 import type { ActiveExercise } from '../services/standardExercises';
 
@@ -509,14 +508,15 @@ export function ReferenceSetup({
   }
 
   // Remove the saved reference (both the static record and the animated
-  // sequence) — owner privacy: a deleted reference leaves no guide.
+  // sequence) — owner privacy: a deleted reference leaves no guide. The
+  // atomic bundle API removes BOTH documents in one batch; assessments
+  // survive deletion by design.
   function handleDeleteReference() {
     if (!reference) return;
     setDeleting(true);
     setDeleteFailure(null);
     void dataApi
-      .deleteReferencePose()
-      .then(() => deleteMovementSequence())
+      .deleteReferenceBundle()
       .then(() => {
         onReferenceDeleted();
       })
@@ -555,7 +555,11 @@ export function ReferenceSetup({
         : { ...review.record, prescribedTargetDeg: targetDeg };
     // Approval never carries over automatically: applied to the sequence
     // explicitly with the engine's withSequenceApproval. A null sequence
-    // (video too short/unstable to animate) saves the static reference only.
+    // (video too short/unstable to animate) means a DELIBERATE static-only
+    // choice — the atomic bundle API deletes any obsolete sequence in the
+    // same batch. A sequence that EXISTS but fails validation makes the
+    // bundle call THROW (never a silent downgrade) — that rejection is
+    // surfaced below as a real failure with the previous reference intact.
     const sequence = review.sequence
       ? withSequenceApproval(
           { ...review.sequence, prescribedTargetDeg: targetDeg },
@@ -566,40 +570,29 @@ export function ReferenceSetup({
       : null;
     setSaving(true);
     void dataApi
-      .saveReferencePose(record)
-      .catch(() => {
-        throw new Error('static-save-failed');
+      .saveReferenceBundle({
+        // Static records carry no exerciseId (legacy shape); the abduction
+        // engine exercise is the only compatible identity (referenceGating).
+        exerciseId: 'shoulder-movement',
+        shoulderSide: record.shoulderSide,
+        static: record,
+        // Unapproved sequences stay local-memory-only (never persisted) —
+        // null here encodes that deliberate choice to the backend, which
+        // deletes the obsolete stored sequence atomically.
+        sequence: sequence && review.approved ? sequence : null,
       })
-      .then(() =>
-        // Animated reference persistence (Follow Yourself 2.0): the
-        // approved sequence goes to the backend; unapproved sequences stay
-        // in local memory only (saveMovementSequence enforces this too).
-        // A sequence built from a short video may be under the backend's
-        // 20-frame floor — in that case only the static record is stored.
-        // A FAILED sequence save must be VISIBLE to the patient (never a
-        // silent success), and the previous reference is preserved
-        // server-side because Firestore writes are atomic per document:
-        // the static record overwrite already succeeded, the sequence
-        // document keeps its previous contents on failure.
-        sequence && review.approved
-          ? saveMovementSequence(sequence).then(
-              () => 'sequence-saved' as const,
-              () => 'sequence-failed' as const,
-            )
-          : Promise.resolve('no-sequence' as const),
-      )
-      .then((sequenceOutcome) => {
-        // The UI must not report the animated reference as saved when its
-        // persistence failed: pass the sequence only on success.
-        const savedSequence = sequenceOutcome === 'sequence-saved' ? sequence : null;
+      .then(() => {
+        const savedSequence = sequence && review.approved ? sequence : null;
         onReferenceSaved(record, savedSequence, review.videoUrl);
         setReview({ ...review, record, sequence: savedSequence });
-        setSequenceSaveFailed(sequenceOutcome === 'sequence-failed');
+        setSequenceSaveFailed(false);
         setStep('saved');
       })
       .catch(() => {
+        // Atomic failure: BOTH previous documents preserved server-side.
+        // Surface a real failure — the patient retries without losing data.
         setFailureMessage(
-          'The reference could not be saved. Please check your internet connection and try again.',
+          'The reference could not be saved. Please check your internet connection and try again. Your previous reference is unchanged.',
         );
         setStep('setup');
       })

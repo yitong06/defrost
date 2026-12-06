@@ -138,8 +138,14 @@ export function ShareWithPhysio({ onBack }: ShareWithPhysioProps) {
               }
             />
             <StatRow
-              label="Stop condition reported (most recent check-in)"
-              value={summary.lastStopConditionReported ? 'Yes' : 'No'}
+              label="Latest reported stop condition"
+              value={
+                summary.lastStopConditionReported === null
+                  ? 'Not recorded'
+                  : summary.lastStopConditionReported
+                    ? 'Yes'
+                    : 'No'
+              }
             />
           </Card>
           <Card className="mt-4 bg-slate-50">

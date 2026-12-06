@@ -4,6 +4,8 @@ import type { RouteName } from './components/Sidebar';
 import { DataApiProvider, useDataApi } from './DataApiContext';
 import { getActiveMovementSequence } from './services/movementSequence';
 import {
+  loadStandardExercise,
+  loadStandardExerciseRegistry,
   readActiveExerciseChoice,
   writeActiveExerciseChoice,
   type ActiveExercise,
@@ -16,12 +18,24 @@ import { Pause } from './screens/Pause';
 import { CameraScreen } from './screens/CameraScreen';
 import { ReferenceSetup } from './screens/ReferenceSetup';
 import { Exercises } from './screens/Exercises';
+import type { SessionExercise } from './screens/CameraScreen';
 import { PainDiary } from './screens/PainDiary';
 import { ShareWithPhysio } from './screens/ShareWithPhysio';
 import { PostSessionCheckIn } from './screens/PostSessionCheckIn';
 import { MyProgress } from './screens/MyProgress';
-import type { MovementReferenceSequence, ReferencePoseRecord } from './movement/types';
+import { Button } from './components/Button';
+import { Card } from './components/Card';
+import {
+  gateStaticReference,
+  gateAnimatedReference,
+} from './movement/referenceGating';
+import type {
+  MovementReferenceSequence,
+  ReferencePoseRecord,
+} from './movement/types';
 import type { SessionSummaryEntry } from './types/ui';
+import type { PatientAssessment } from './services/assessment';
+import type { SaveOutcome } from './services/writeQueue';
 
 function AppShell() {
   const dataApi = useDataApi();
@@ -34,6 +48,9 @@ function AppShell() {
   // Animated reference (Follow Yourself 2.0): recorded landmark sequence,
   // loaded from storage on startup; static record is the fallback.
   const [sequence, setSequence] = useState<MovementReferenceSequence | null>(null);
+  // Reference retrieval failure (getActiveReference now PROPAGATES real
+  // Firebase errors instead of returning null — passport-reference doc §2).
+  const [referenceLoadFailed, setReferenceLoadFailed] = useState(false);
   // Exercise source: a standard sample exercise (device-local choice) or
   // the patient's own uploaded reference. Only the CHOICE is persisted;
   // the standard exercise's video/sequence are re-fetched on demand.
@@ -43,6 +60,12 @@ function AppShell() {
   const [standardExercise, setStandardExercise] = useState<StandardExercise | null>(null);
   // Summary of the session that just ended → post-session check-in.
   const [lastSession, setLastSession] = useState<SessionSummaryEntry | null>(null);
+  // Save outcome of the just-ended session's summary (backend-reliability
+  // contract): drives the post-session banner. Pending writes resolve via
+  // the subscription below.
+  const [lastSaveOutcome, setLastSaveOutcome] = useState<
+    'saved' | 'pending' | 'failed' | null
+  >(null);
 
   // Identity-change safeguard (docs/account-auth-integration.md rule 2):
   // on a uid change, clear all cached patient-specific UI state and
@@ -68,9 +91,21 @@ function AppShell() {
     if (accountLoading) return; // identity still restoring: wait
     if (account === null) return; // signed out: keep screens clear
     let cancelled = false;
-    void dataApi.getActiveReference().then((saved) => {
-      if (!cancelled && saved) setReference(saved);
-    });
+    // getActiveReference now PROPAGATES genuine Firebase errors (doc §2):
+    // null means "no reference exists"; a rejection must surface a retry
+    // state — silently clearing the reference would strand the patient's
+    // guide.
+    void dataApi
+      .getActiveReference()
+      .then((saved) => {
+        if (!cancelled) {
+          setReferenceLoadFailed(false);
+          if (saved) setReference(saved);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setReferenceLoadFailed(true);
+      });
     void getActiveMovementSequence()
       .then((seq) => {
         if (!cancelled && seq) setSequence(seq);
@@ -82,6 +117,17 @@ function AppShell() {
       cancelled = true;
     };
   }, [dataApi, accountLoading, account?.uid]);
+
+  // Final outcomes of queued (pending) writes — backend-reliability doc §1:
+  // the one-time save return may be 'pending'; the terminal result arrives
+  // here. Unsubscribe on unmount.
+  useEffect(() => {
+    const unsubscribe = dataApi.subscribeToSaveOutcomes((outcome: SaveOutcome) => {
+      if (outcome.status === 'saved') setLastSaveOutcome('saved');
+      else if (outcome.status === 'failed') setLastSaveOutcome('failed');
+    });
+    return unsubscribe;
+  }, [dataApi]);
 
   // Personal reference overrides the standard exercise: an uploaded
   // physio-approved video is always the better guide.
@@ -100,6 +146,25 @@ function AppShell() {
     writeActiveExerciseChoice(choice);
   }
 
+  // A persisted standard choice survives a page refresh, but the loaded
+  // exercise object does not — re-fetch its sequence so the session works
+  // after a reload (the choice is device-local, so no auth needed).
+  useEffect(() => {
+    if (effectiveExercise?.kind !== 'standard' || standardExercise) return;
+    let cancelled = false;
+    void loadStandardExerciseRegistry().then((entries) => {
+      if (cancelled) return;
+      const meta = entries.find((e) => e.exerciseId === effectiveExercise.exerciseId);
+      if (!meta) return;
+      void loadStandardExercise(meta).then((exercise) => {
+        if (!cancelled && exercise) setStandardExercise(exercise);
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveExercise, standardExercise]);
+
   function handleUsePersonal() {
     const choice: ActiveExercise = { kind: 'personal' };
     setActiveExercise(choice);
@@ -107,17 +172,49 @@ function AppShell() {
     setRoute('set-reference');
   }
 
+  // The active session's exercise identity (D3): exerciseId + side that
+  // flow into the engine, the summary and the assessment lookup. A saved
+  // personal reference IS the shoulder-movement exercise; a standard pick
+  // carries its own id.
+  const sessionExercise: SessionExercise | null = useMemo(() => {
+    if (reference) {
+      return {
+        exerciseId: 'shoulder-movement',
+        shoulderSide: reference.shoulderSide,
+        name: 'Your exercise',
+      };
+    }
+    if (effectiveExercise?.kind === 'standard' && standardExercise) {
+      return {
+        exerciseId: standardExercise.exerciseId,
+        shoulderSide: standardExercise.shoulderSide,
+        name: standardExercise.name,
+      };
+    }
+    return null;
+  }, [reference, effectiveExercise, standardExercise]);
+
   // What the session screen consumes: the personal record/sequence when
   // present, otherwise the standard exercise's sequence with a synthetic
-  // in-memory reference for angle comparison (never persisted).
+  // in-memory reference for angle comparison (never persisted). BOTH are
+  // passed through the engine's activation gates (D2): unapproved or
+  // exercise/side-mismatched records never become session guidance.
   const sessionReference: ReferencePoseRecord | null = useMemo(() => {
-    if (reference) return reference;
+    if (reference) {
+      const gate = gateStaticReference(reference, {
+        exerciseId: 'shoulder-movement',
+        shoulderSide: reference.shoulderSide,
+      });
+      return gate.active ? reference : null;
+    }
     if (effectiveExercise?.kind === 'standard' && standardExercise) {
       const seq = standardExercise.sequence;
       // Validated sequences have >= 20 frames; fall back to the first one
       // defensively anyway.
       const lastFrame = seq.frames[seq.frames.length - 1] ?? seq.frames[0];
       if (!lastFrame) return null;
+      // The synthetic standard reference is approval-true and side-matched
+      // by construction; exercise-mismatch is impossible (same source).
       return {
         patientId: 'standard',
         shoulderSide: seq.shoulderSide,
@@ -126,7 +223,7 @@ function AppShell() {
         videoHeight: seq.videoHeight,
         referenceAngleDeg: lastFrame.angleDeg,
         // Standard path: baseline is measured at the patient's first real
-        // session (Yonghee's backend), so the reference carries none.
+        // session (the assessment service), so the reference carries none.
         baselineAngle: 0,
         // Standard exercises carry no prescribed target.
         prescribedTargetDeg: 0,
@@ -138,9 +235,20 @@ function AppShell() {
   }, [reference, effectiveExercise, standardExercise]);
 
   const sessionSequence: MovementReferenceSequence | null = useMemo(() => {
-    if (reference) return sequence;
+    if (reference) {
+      const gate = gateAnimatedReference(sequence, {
+        exerciseId: 'shoulder-movement',
+        shoulderSide: reference.shoulderSide,
+      });
+      return gate.active ? sequence : null;
+    }
     if (effectiveExercise?.kind === 'standard' && standardExercise) {
-      return standardExercise.sequence;
+      const seq = standardExercise.sequence;
+      const gate = gateAnimatedReference(seq, {
+        exerciseId: standardExercise.exerciseId,
+        shoulderSide: standardExercise.shoulderSide,
+      });
+      return gate.active ? seq : null;
     }
     return null;
   }, [reference, sequence, effectiveExercise, standardExercise]);
@@ -178,6 +286,22 @@ function AppShell() {
     setRoute('post-session');
   }
 
+  function handleSessionSaveOutcome(status: 'saved' | 'pending' | 'failed') {
+    setLastSaveOutcome(status);
+  }
+
+  function retryReferenceLoad() {
+    if (account === null) return;
+    setReferenceLoadFailed(false);
+    void dataApi
+      .getActiveReference()
+      .then((saved) => {
+        setReferenceLoadFailed(false);
+        if (saved) setReference(saved);
+      })
+      .catch(() => setReferenceLoadFailed(true));
+  }
+
   function handlePostSessionDone() {
     setLastSession(null);
     setRoute('home');
@@ -187,6 +311,29 @@ function AppShell() {
     setLastSession(null);
     setRoute('pause');
   }
+
+  // Assessment snapshots for the session's exercise+side (integration doc
+  // §2): read once per session start; null fields mean "not established".
+  const [assessment, setAssessment] = useState<PatientAssessment | null>(null);
+  useEffect(() => {
+    if (!sessionExercise) {
+      setAssessment(null);
+      return;
+    }
+    let cancelled = false;
+    void dataApi
+      .getAssessment(sessionExercise.exerciseId, sessionExercise.shoulderSide)
+      .then((result) => {
+        if (!cancelled) setAssessment(result);
+      })
+      .catch(() => {
+        // Snapshot unavailability is non-fatal: nulls flow through.
+        if (!cancelled) setAssessment(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dataApi, sessionExercise]);
 
   // Signed out (explicit logout): the app stays usable; the header's
   // account area offers Sign in and Continue as guest (integration doc).
@@ -204,7 +351,24 @@ function AppShell() {
       accountLoading={accountLoading}
       accountDisabled={accountDisabled}
     >
-      {route === 'home' && <Home onNavigate={navigate} />}
+      {route === 'home' && (
+        <>
+          {referenceLoadFailed && (
+            <Card className="mb-6 border-l-4 border-amber-400">
+              <p className="text-lg text-slate-700">
+                Your saved reference could not be loaded. Please check your connection.
+              </p>
+              <Button
+                onClick={retryReferenceLoad}
+                className="mt-3 bg-sky-700 text-white hover:bg-sky-800"
+              >
+                Retry
+              </Button>
+            </Card>
+          )}
+          <Home onNavigate={navigate} />
+        </>
+      )}
       {route === 'start-session' && (
         <PainCheckIn
           onBack={() => setRoute('home')}
@@ -213,17 +377,46 @@ function AppShell() {
         />
       )}
       {route === 'pause' && <Pause onBackToHome={() => setRoute('home')} />}
-      {route === 'camera' && (
-        <CameraScreen
-          reference={sessionReference}
-          sequence={sessionSequence}
-          referenceVideoUrl={referenceVideoUrl}
-          demoVideoUrl={null}
-          onSessionEnd={handleSessionEnd}
-          onBackToHome={() => setRoute('home')}
-          onSetUpReference={() => setRoute('set-reference')}
-        />
-      )}
+      {route === 'camera' &&
+        (sessionExercise ? (
+          <CameraScreen
+            reference={sessionReference}
+            sequence={sessionSequence}
+            referenceVideoUrl={referenceVideoUrl}
+            demoVideoUrl={null}
+            exercise={sessionExercise}
+            assessedBaselineDeg={assessment?.baselineAngleDeg ?? null}
+            assessedTargetDeg={assessment?.prescribedTargetDeg ?? null}
+            onSessionEnd={handleSessionEnd}
+            onSessionSaveOutcome={handleSessionSaveOutcome}
+            onBackToHome={() => setRoute('home')}
+            onSetUpReference={() => setRoute('set-reference')}
+          />
+        ) : (
+          <div>
+            <h1 className="text-3xl font-bold text-slate-800 sm:text-4xl">Your session</h1>
+            <Card className="mt-8">
+              <p className="text-lg text-slate-700">
+                No exercise chosen yet — pick one on the Exercises page, or upload your
+                physiotherapist-approved video in My reference.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-3">
+                <Button
+                  onClick={() => setRoute('exercises')}
+                  className="bg-sky-700 text-white hover:bg-sky-800"
+                >
+                  Browse exercises
+                </Button>
+                <Button
+                  onClick={() => setRoute('set-reference')}
+                  className="bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100"
+                >
+                  Go to My reference
+                </Button>
+              </div>
+            </Card>
+          </div>
+        ))}
       {route === 'post-session' && (
         <PostSessionCheckIn
           lastSummary={
@@ -235,6 +428,7 @@ function AppShell() {
                 }
               : null
           }
+          saveOutcome={lastSaveOutcome}
           onDone={handlePostSessionDone}
           onStopCondition={handlePostSessionStopCondition}
         />
