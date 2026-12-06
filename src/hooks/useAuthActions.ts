@@ -140,8 +140,18 @@ export function useAuthActions(): AuthActions {
             setConfirmDiscardGuestUid(null);
             return;
           }
+          // guestConfirmationStillValid above rejected the stale case; the
+          // only remaining way to reach here with a null captured uid is a
+          // mid-flight state change, so narrow explicitly — no non-null
+          // assertion, and the local constant proves the narrowing.
+          if (confirmDiscardGuestUid === null) {
+            setError('Your guest session changed. Please try again.');
+            setConfirmDiscardGuest(false);
+            return;
+          }
+          const capturedGuestUid: string = confirmDiscardGuestUid;
           await signInToAccount(email.trim(), password, {
-            confirmDiscardGuest: { guestUid: confirmDiscardGuestUid },
+            confirmDiscardGuest: { guestUid: capturedGuestUid },
           });
           setConfirmDiscardGuest(false);
           setConfirmDiscardGuestUid(null);
