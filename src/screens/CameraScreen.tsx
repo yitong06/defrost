@@ -318,6 +318,26 @@ export function CameraScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handleObservation, reference]);
 
+  // Canvas backing store from the video's NATIVE dimensions. Critical: the
+  // skeleton renderer draws in video-pixel coordinates — without sizing the
+  // backing store, it defaults to 300×150 and the coordinate scale stretches
+  // the joints/lines across the whole canvas (giant dots). CSS then scales
+  // the canvas element to the frame; the backing store must match the video.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const onMetadata = () => {
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        const canvas = canvasRef.current;
+        if (canvas) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+        }
+      }
+    };
+    video.addEventListener('loadedmetadata', onMetadata);
+    return () => video.removeEventListener('loadedmetadata', onMetadata);
+  }, []);
 
   // Draw loop: clear, draw live skeleton, draw ghost when a reference is
   // provided. Mirroring is applied exactly ONCE inside the renderers via
