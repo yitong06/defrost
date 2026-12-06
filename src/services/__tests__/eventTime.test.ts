@@ -8,31 +8,36 @@ function ts(ms: number): { toMillis(): number } {
 }
 
 describe('resolveEventTime (timestamp policy)', () => {
+  // Fixed modern epoch-ms values (Date.UTC) — valid under the
+  // PLAUSIBLE_EPOCH_MS compatibility heuristic.
+  const EVENT = Date.UTC(2026, 11, 4, 10, 0, 0); // 2026-12-04T10:00:00Z
+  const ACK = Date.UTC(2026, 11, 4, 10, 5, 0); // 5 minutes later
+
   it('event time wins: the original patient-history timestamp is used', () => {
     // A session: startedAt is the EVENT time, server ack later.
-    const r = resolveEventTime({ startedAt: 1_000, serverTimestamp: ts(9_000) as never });
-    expect(r.ms).toBe(1_000);
+    const r = resolveEventTime({ startedAt: EVENT, serverTimestamp: ts(ACK) as never });
+    expect(r.ms).toBe(EVENT);
     expect(r.source).toBe('event');
     expect(r.pendingServerAck).toBe(false);
   });
 
   it('diary event time (clientTimestamp) wins over the server ack', () => {
-    const r = resolveEventTime({ clientTimestamp: 2_000, serverTimestamp: ts(9_000) as never });
-    expect(r.ms).toBe(2_000);
+    const r = resolveEventTime({ clientTimestamp: EVENT, serverTimestamp: ts(ACK) as never });
+    expect(r.ms).toBe(EVENT);
     expect(r.source).toBe('event');
   });
 
   it('confirmed server timestamp is the LEGACY fallback when no event time exists', () => {
     // Legacy diary document: no clientTimestamp, server timestamp confirmed.
-    const r = resolveEventTime({ serverTimestamp: ts(7_000) as never });
-    expect(r.ms).toBe(7_000);
+    const r = resolveEventTime({ serverTimestamp: ts(ACK) as never });
+    expect(r.ms).toBe(ACK);
     expect(r.source).toBe('server');
   });
 
   it('a PENDING server timestamp (null) is distinguished from confirmed — not "now"', () => {
     // Event time exists: pending ack does not change the history time.
-    const withEvent = resolveEventTime({ startedAt: 1_000, serverTimestamp: null });
-    expect(withEvent.ms).toBe(1_000);
+    const withEvent = resolveEventTime({ startedAt: EVENT, serverTimestamp: null });
+    expect(withEvent.ms).toBe(EVENT);
     expect(withEvent.pendingServerAck).toBe(true);
     expect(withEvent.source).toBe('event');
   });
@@ -54,19 +59,18 @@ describe('resolveEventTime (timestamp policy)', () => {
 
   it('unknown entries do not break sorting: consumers sort them last', () => {
     // Policy contract: ms === null means "sort last / render unknown".
-    const known = resolveEventTime({ startedAt: 100, serverTimestamp: ts(500) as never });
+    const known = resolveEventTime({ startedAt: EVENT, serverTimestamp: ts(ACK) as never });
     const unknown = resolveEventTime({ serverTimestamp: null });
     expect(unknown.ms).toBeNull();
     expect(known.ms).not.toBeNull();
-    // Sorting with null-last semantics is the CONSUMER's job (the adapter
-    // maps null → Number.MAX_SAFE_INTEGER); this pins the contract.
   });
 
   it('delayed server acknowledgement preserves the original event date', () => {
     // The write sat offline for a day before the server acknowledged: the
-    // EVENT time (1_000) remains the history time, not the ack (86_401_000).
-    const r = resolveEventTime({ clientTimestamp: 1_000, serverTimestamp: ts(86_401_000) as never });
-    expect(r.ms).toBe(1_000);
+    // EVENT time remains the history time, not the day-later ack.
+    const delayedAck = EVENT + 86_400_000; // exactly one day later
+    const r = resolveEventTime({ clientTimestamp: EVENT, serverTimestamp: ts(delayedAck) as never });
+    expect(r.ms).toBe(EVENT);
     expect(r.source).toBe('event');
     expect(r.pendingServerAck).toBe(false);
   });

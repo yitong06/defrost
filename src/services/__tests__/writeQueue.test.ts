@@ -458,3 +458,36 @@ describe('unconfirmed ambiguous resolution (offline)', () => {
     expect(queue.pendingFor(UID).map((w) => w.recordId)).toContain('diary-unconfirmed');
   });
 });
+
+describe('unconfirmed pending retention', () => {
+  it('an initially unconfirmed record stays tracked and later resolves without duplicates', async () => {
+    // First attempt: ambiguous failure; the server verification ALSO fails
+    // (offline) — honest unconfirmed pending, entry RETAINED.
+    setDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('ambiguous'), { code: 'unknown-code' });
+    });
+    getDocMock.mockReset().mockImplementationOnce(async () => {
+      throw Object.assign(new Error('offline read'), { code: 'unavailable' });
+    });
+
+    const outcome = await enqueueDiary('diary-unconfirmed-2');
+    expect(outcome.status).toBe('pending');
+    // Retention: the entry is tracked as pending for its identity.
+    expect(queue.pendingFor(UID).map((w) => w.recordId)).toContain('diary-unconfirmed-2');
+
+    // Later: connectivity returns. The SDK write had REJECTED (never
+    // accepted), so a flush legitimately resubmits ONCE; the submission
+    // succeeds and the terminal outcome is notified.
+    const outcomes: SaveOutcome[] = [];
+    queue.subscribeToOutcomes((o) => outcomes.push(o));
+    const original = setDocMock.getMockImplementation();
+    setDocMock.mockReset().mockImplementation(original as never);
+    await queue.flush();
+
+    expect(store.docs.has(`users/${UID}/painDiary/diary-unconfirmed-2`)).toBe(true);
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]?.status).toBe('saved');
+    // Exactly ONE resubmission happened (no duplicates).
+    expect(setDocMock).toHaveBeenCalledTimes(1);
+  });
+});

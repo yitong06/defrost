@@ -269,8 +269,14 @@ export class WriteQueue {
         return { status: 'failed', recordId: entry.recordId, reason:
           'Your sign-in changed before the record could be saved.', permanent: true };
       }
-      this.queue.delete(entry.recordId);
-      this.notify(resolution);
+      if (resolution.status !== 'pending') {
+        // Terminal resolution (saved / permanently failed): the entry is
+        // done. An UNCONFIRMED pending resolution keeps the entry queued
+        // (resolveAmbiguous already restored it) so a later flush can
+        // server-verify it — never resubmitting an SDK-accepted write.
+        this.queue.delete(entry.recordId);
+        this.notify(resolution);
+      }
       return resolution;
     }
   }
