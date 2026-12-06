@@ -198,6 +198,11 @@ export class GhostSequencePlayer {
     return this.sequence !== null;
   }
 
+  /** True while NOT advancing (paused, stopped or completed). */
+  get paused(): boolean {
+    return !this.playing;
+  }
+
   get durationMs(): number | null {
     return this.sequence?.durationMs ?? null;
   }

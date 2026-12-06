@@ -58,8 +58,9 @@ const MAX_DURATION_S = 60; // one minute of movement is plenty for a reference
 const PRECHECK_SECONDS = 2; // quick usability check before the full run
 const SAMPLE_INTERVAL_S = 0.1; // seek-based sampling: ~10 samples/second
 const MIN_SAMPLES = 10;
-/** Backend minimum for a storable sequence (services/movementSequence). */
+/** Backend sequence limits (services/movementSequence). */
 const SEQUENCE_MIN_FRAMES = 20;
+const SEQUENCE_MAX_FRAMES = 300;
 
 function formatAngle(value: number): string {
   return `${Math.round(value)}°`;
@@ -194,7 +195,27 @@ function buildSequence(
     lastElapsed = elapsed;
   }
   if (frames.length === 0) return null;
-  const maxAngle = Math.max(...frames.map((f) => f.angleDeg));
+  // Backend contract cap: a 60 s video at 10 Hz would produce 600 frames,
+  // double the storable maximum. Thin UNIFORMLY (every k-th frame) so the
+  // ghost keeps the movement's original pacing instead of clipping the end.
+  const thinned =
+    frames.length > SEQUENCE_MAX_FRAMES
+      ? frames.filter(
+          (_, i) =>
+            i % Math.ceil(frames.length / SEQUENCE_MAX_FRAMES) === 0 ||
+            i === frames.length - 1,
+        )
+      : frames;
+  // Thinning can theoretically produce max+1 (interleaved last-frame keep):
+  // drop from the middle tail if so, keeping the final frame.
+  const finalFrames =
+    thinned.length > SEQUENCE_MAX_FRAMES
+      ? thinned.slice(0, SEQUENCE_MAX_FRAMES - 1).concat(thinned[thinned.length - 1]!)
+      : thinned;
+  // Re-space elapsed times if thinning changed the count: the player only
+  // needs strictly increasing times; keeping the ORIGINAL elapsed values
+  // preserves real pacing, so no re-spacing is needed.
+  const maxAngle = Math.max(...finalFrames.map((f) => f.angleDeg));
   return {
     version: 1,
     patientId,
@@ -203,12 +224,12 @@ function buildSequence(
     recordedAt: Date.now(),
     videoWidth: samples[0]!.videoWidth,
     videoHeight: samples[0]!.videoHeight,
-    durationMs: frames[frames.length - 1]!.elapsedMs,
-    frames,
+    durationMs: finalFrames[finalFrames.length - 1]!.elapsedMs,
+    frames: finalFrames,
     maxAngleDeg: maxAngle,
     // Baseline = the first sampled pose (setup-time ability); the target
     // is human-entered and applied at save time via withSequenceApproval.
-    baselineAngle: frames[0]!.angleDeg,
+    baselineAngle: finalFrames[0]!.angleDeg,
     prescribedTargetDeg: 0,
     reportedApproval: { approved: false },
   };
@@ -252,6 +273,9 @@ export function ReferenceSetup({
   // Optional physio-advised target (degrees). Blank ⇒ 0 = not set; the
   // backend contract requires a HUMAN-ENTERED target, never derived.
   const [targetInput, setTargetInput] = useState<string>('');
+  // The animated sequence failed to persist while the static record saved:
+  // the saved screen must say so instead of claiming full success.
+  const [sequenceSaveFailed, setSequenceSaveFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
@@ -262,6 +286,7 @@ export function ReferenceSetup({
     setAnalysisProgress(0);
     setAnalysisStage('precheck');
     setFailureMessage(null);
+    setSequenceSaveFailed(false);
     setReview(null);
     setStep('setup');
   }
@@ -536,17 +561,25 @@ export function ReferenceSetup({
         // in local memory only (saveMovementSequence enforces this too).
         // A sequence built from a short video may be under the backend's
         // 20-frame floor — in that case only the static record is stored.
+        // A FAILED sequence save must be VISIBLE to the patient (never a
+        // silent success), and the previous reference is preserved
+        // server-side because Firestore writes are atomic per document:
+        // the static record overwrite already succeeded, the sequence
+        // document keeps its previous contents on failure.
         sequence && review.approved
-          ? saveMovementSequence(sequence).catch(() => {
-              // Static reference is already saved; the animated ghost
-              // stays available for this session and the patient can
-              // re-upload after checking the video quality.
-            })
-          : Promise.resolve(),
+          ? saveMovementSequence(sequence).then(
+              () => 'sequence-saved' as const,
+              () => 'sequence-failed' as const,
+            )
+          : Promise.resolve('no-sequence' as const),
       )
-      .then(() => {
-        onReferenceSaved(record, sequence, review.videoUrl);
-        setReview({ ...review, record, sequence });
+      .then((sequenceOutcome) => {
+        // The UI must not report the animated reference as saved when its
+        // persistence failed: pass the sequence only on success.
+        const savedSequence = sequenceOutcome === 'sequence-saved' ? sequence : null;
+        onReferenceSaved(record, savedSequence, review.videoUrl);
+        setReview({ ...review, record, sequence: savedSequence });
+        setSequenceSaveFailed(sequenceOutcome === 'sequence-failed');
         setStep('saved');
       })
       .catch(() => {
@@ -975,6 +1008,19 @@ export function ReferenceSetup({
               Physiotherapist approval:{' '}
               {review?.record.reportedApproval.approved ? 'reported as approved' : 'not yet'}
             </p>
+            {sequenceSaveFailed && (
+              <div className="mt-4 rounded-xl border-l-4 border-amber-400 bg-amber-50 p-4">
+                <p className="text-lg font-medium text-slate-800">
+                  The moving guide could not be saved
+                </p>
+                <p className="mt-1 text-base text-slate-700">
+                  Your reference pose was saved, but the animated moving guide could not
+                  be stored — your sessions will show a single held pose. Please check
+                  your internet connection and upload the video again to retry. Your
+                  previous moving guide (if any) is untouched.
+                </p>
+              </div>
+            )}
           </Card>
           <Button onClick={onStartSession} className="mt-8 bg-sky-700 text-white hover:bg-sky-800">
             Start a session

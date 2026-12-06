@@ -18,6 +18,7 @@ import type {
   MovementObservation,
   MovementReferenceSequence,
   ReferencePoseRecord,
+  TrackingQuality,
 } from '../movement/types';
 import type { SessionSummaryEntry } from '../types/ui';
 import { useDataApi } from '../DataApiContext';
@@ -97,11 +98,23 @@ export function CameraScreen({
   // Whether the live angle is FRESH (a stale camera must never present an
   // old value as current — measurementFreshness contract).
   const [angleFresh, setAngleFresh] = useState(true);
+  // The REAL tracking quality from the latest observation — the comparison
+  // must reflect actual visibility, not a hardcoded 'ok' (audit issue 3).
+  const [trackingQuality, setTrackingQuality] = useState<TrackingQuality>({
+    status: 'landmarks-not-visible',
+    visibleLandmarks: false,
+  });
   const [guidanceMessage, setGuidanceMessage] = useState<string | null>(null);
   const [guidanceReady, setGuidanceReady] = useState(false);
   // Pause state: the engine suppresses observations while paused, and the
   // pause count is recorded on the session summary.
   const [paused, setPaused] = useState(false);
+  // The rAF draw loop reads the CURRENT pause state without re-subscribing.
+  const pausedRef = useRef(false);
+  pausedRef.current = paused;
+  // The patient's own guide play/pause choice, preserved across a session
+  // pause (which always freezes the guide) and restored on resume.
+  const guideWantedRef = useRef(true);
   // Whether the animated guide is playing (pause/restart control).
   const [playbackPlaying, setPlaybackPlaying] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -115,6 +128,7 @@ export function CameraScreen({
   const handleObservation = useCallback(
     (observation: MovementObservation, landmarks: Landmark[] | null) => {
       observationRef.current = observation;
+      setTrackingQuality(observation.tracking);
       // Measurements (observations, angles, comparison) keep RAW landmarks;
       // only the DRAWING input is smoothed, per the engine integration doc.
       landmarksRef.current = smootherRef.current
@@ -298,6 +312,9 @@ export function CameraScreen({
   // freeze on its final frame seconds into the session, leaving the patient
   // without a guide. The patient follows at their own pace — playback does
   // not sync to them (the engine's phase synchronisation is future work).
+  // Session pause ALWAYS freezes the guide (audit issue 2), overriding the
+  // patient's Pause/Play guide choice until the session resumes; the
+  // resume restores the patient's prior choice (guideWantedRef).
   useEffect(() => {
     let rafId: number | null = null;
     // A fresh player per session, separate from any preview player on the
@@ -315,6 +332,14 @@ export function CameraScreen({
         const video = videoRef.current;
         if (video && video.videoWidth > 0 && video.videoHeight > 0) {
           if (seqPlayer?.isLoaded) {
+            // The guide freezes with the session: a paused session must not
+            // keep advancing the ghost. On resume, restore the patient's
+            // pre-pause choice (they may have had the guide paused).
+            if (pausedRef.current) {
+              seqPlayer.pause();
+            } else if (guideWantedRef.current && seqPlayer.paused) {
+              seqPlayer.play();
+            }
             seqPlayer.update(performance.now());
             const { points, frameAngleDeg } = computeAnimatedGhostPoints(
               sequence,
@@ -478,7 +503,7 @@ export function CameraScreen({
       ? null
       : { valueDeg: currentAngle, isEstimate: true, timestamp: Date.now() },
     reference,
-    { status: 'ok', visibleLandmarks: true },
+    trackingQuality,
   );
 
   const baselineLabel =
@@ -643,6 +668,7 @@ export function CameraScreen({
                 {playbackPlaying ? (
                   <Button
                     onClick={() => {
+                      guideWantedRef.current = false;
                       seqPlayerRef.current?.pause();
                       setPlaybackPlaying(false);
                     }}
@@ -653,6 +679,7 @@ export function CameraScreen({
                 ) : (
                   <Button
                     onClick={() => {
+                      guideWantedRef.current = true;
                       seqPlayerRef.current?.play();
                       setPlaybackPlaying(true);
                     }}
@@ -663,6 +690,7 @@ export function CameraScreen({
                 )}
                 <Button
                   onClick={() => {
+                    guideWantedRef.current = true;
                     seqPlayerRef.current?.restart();
                     setPlaybackPlaying(true);
                   }}
