@@ -89,9 +89,17 @@ export function isApprovedSequence(seq: MovementReferenceSequence): boolean {
  * (numbers = 8 B; each map entry = field-name bytes + value; arrays = sum of
  * element sizes; + document name + server timestamp), deliberately
  * over-estimating bounded strings.
+ *
+ * Browser-compatible: UTF-8 name lengths come from TextEncoder (the WHATWG
+ * standard, available in every browser) — NOT Node's Buffer, whose absence
+ * in the browser previously crashed the whole save flow with the opaque
+ * "Buffer is not defined" before any Firestore call.
  */
 export function estimateSequenceDocBytes(seq: MovementReferenceSequence): number {
-  const nameBytes = (s: string) => Buffer.byteLength(s, 'utf8');
+  // All field names are ASCII (same UTF-8 length via either API); the
+  // encoder is created once per call and is cheap.
+  const encoder = new TextEncoder();
+  const nameBytes = (s: string) => encoder.encode(s).byteLength;
 
   // Landmark map: 4 field names + 4 numbers. ≈45 B.
   const landmarkBytes =
