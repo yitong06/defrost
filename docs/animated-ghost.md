@@ -108,35 +108,22 @@ respects the session lifecycle via the frontend). The reference frame
 angle is presented as an observed value distinct from the patient's
 measured angle.
 
-## Proposed backend contract (for Yonghee — decision his)
+## Backend contract (implemented — Member 3)
 
-- New collection/document, e.g. `users/{uid}/movementSequence/current`
-  storing `MovementReferenceSequence` (versioned; v1 as defined).
-- **Payload size (SYNTHETIC-FIXTURE JSON measurement, honestly
-  labelled):** a 5 s sequence at 20 Hz (100 frames, 33 landmarks)
-  serialises to **≈150 kB of JSON** (≈450 kB at the 300-frame/15 s
-  recording cap). **Important distinction: this is JSON string size,
-  NOT the actual Firestore document size.** Firestore's storage-size
-  accounting (firebase.google.com/docs/firestore/storage-size) adds
-  per-field and per-index-entry overhead (map/array entries, UTF-8
-  field names, index entries for indexed fields), so the stored size
-  of the same payload is LARGER than the raw JSON — by how much
-  depends on the document layout and his index configuration. The
-  1 MB document limit (firebase.google.com/docs/firestore/quotas)
-  therefore cannot be guaranteed fit from JSON measurements alone:
-  **Yonghee must verify the actual stored size** (the console shows
-  document sizes) against his indexes before adopting. Options if
-  tighter is needed: upper-body-only landmarks (11–16, 23–24 → 8 of
-  33; ≈37 kB JSON per 5 s), a binary blob in Firebase Storage (then
-  only a pointer + metadata in Firestore), or excluding the frames
-  array from indexes.
+- Collection/document: `users/{uid}/movementSequence/current` storing
+  `MovementReferenceSequence` v1 + `serverCreatedAt` (see
+  `docs/movement-sequence-backend.md` for the full API).
+- Worst-case payload (300 frames × 33 landmarks) is ≈445 kB under
+  Firestore storage-size accounting — inside the 1 MiB document limit,
+  with the `frames` array exempted from single-field indexes and a
+  conservative client-side guard (`MAX_SEQUENCE_DOC_BYTES = 900 kB`).
 - Validation on read: `version` check, frame ordering, timestamp
-  integrity (the player already rejects invalid sequences).
-- Access controls: same owner-only rules as the static reference;
-  landmark sequences are sensitive movement data.
+  integrity (the player rejects invalid sequences) plus full
+  client-side validation on save and load.
+- Access controls: owner-only rules, `approved == true` required on
+  write, patientId must equal the signed-in uid.
 - Replacement/deletion semantics mirror the static reference
-  (replace-on-confirm, no archive in the MVP).
-- **No schema/rule changes were made by me — this is a proposal.**
+  (replace-on-confirm; deletion via the atomic bundle removes both).
 
 ## Frontend integration (for Abigail — after validation)
 
@@ -155,32 +142,31 @@ Recommended patient experience: minimal controls — "Watch your
 reference" (preview, looping) and the animated ghost during the guided
 session; no speed controls in v1.
 
-## MANDATORY frontend integration requirements (Abigail)
+## Frontend integration requirements (all wired in the product)
 
-These behaviours REQUIRE frontend wiring — they are NOT yet verified
-anywhere (no frontend integration exists):
+These behaviours are wired in the integrated product (CameraScreen /
+ReferenceSetup); they remain the contract to preserve in any future
+change:
 
 1. **Session pause pauses playback**: when the session pauses (pain
-   check-in, stop condition), the frontend MUST call
-   `player.pause()`. Playback does not observe the session state by
-   itself.
-2. **Pain-stop is terminal**: on a pain-stop, stop playback and do
-   not offer automatic resume; tracking recovery must never restart
-   the session or playback.
+   check-in, stop condition), the frontend calls `player.pause()`.
+   Playback does not observe the session state by itself.
+2. **Pain-stop is terminal**: on a pain-stop, playback stops with no
+   automatic resume; tracking recovery never restarts the session or
+   playback.
 3. **Tracking-loss hides the ghost**: `computeAnimatedGhostPoints`
-   returns null → render nothing. This IS automatic (engine-side)
-   but only if her render loop checks the null result every frame.
+   returns null → nothing is rendered. This is automatic (engine-side)
+   as long as the render loop checks the null result every frame.
 4. **Complete camera freeze**: the loop emits no observations; the
-   ghost's last frame must not linger — her draw loop should only
-   draw on fresh observations (or clear on a timeout).
+   draw loop only draws on fresh observations so the ghost's last
+   frame never lingers.
 5. **Explicit preview vs session playback**: preview (looping, on the
    reference screen) and the guided session's animated ghost are
-   SEPARATE player instances; a preview must never auto-start in an
+   SEPARATE player instances; a preview never auto-starts in an
    exercise session.
-6. **Anchor smoothing**: pass the SMOOTHED live landmarks (the same
-   `LandmarkSmoother` output used for the live skeleton) to
-   `computeAnimatedGhostPoints` — raw anchors shake (see the sandbox).
-   Measurements stay raw.
+6. **Anchor smoothing**: the SMOOTHED live landmarks (the same
+   `LandmarkSmoother` output used for the live skeleton) are passed to
+   `computeAnimatedGhostPoints`; measurements stay raw.
 
 ## Approval and replacement workflow
 
@@ -211,16 +197,18 @@ anywhere (no frontend integration exists):
 
 ## Automated verification vs real-camera verification
 
-- **Automated: 359/359 unit tests passing** (323 preserved + 36 new:
-  recording lifecycle/limits/quality, timestamp safety, playback
-  lifecycle/seek/loop/variable-FR/interpolation/no-extrapolation/gap-
-  holding, alignment incl. canvas≠video, mirroring, unreliable-anchor
-  hiding, immutability, untrusted-record validation). TypeScript
-  strict clean; production build
-  unchanged (animated modules absent from the patient bundle).
-- **Real-camera: NOTHING performed yet** — recording usability,
-  playback smoothness, alignment quality and static fallback are all
-  pending manual verification on `sandbox/animated-ghost.html`.
+- **Automated:** the recording, playback and alignment modules carry
+  36+ dedicated unit tests (lifecycle/limits/quality, timestamp safety,
+  playback lifecycle/seek/loop/variable-FR/interpolation/no-extrapolation/
+  gap-holding, alignment incl. canvas≠video, mirroring, unreliable-anchor
+  hiding, immutability, untrusted-record validation), plus the atomic
+  bundle rules/e2e suites covering persistence. TypeScript strict clean.
+- **Real-camera:** the integrated upload → analyse → preview → save →
+  session-ghost flow is functional in the product; the recording path
+  used in production is the UPLOADED-VIDEO pipeline (seek-based
+  sampling). Systematic real-camera validation of recording usability,
+  playback smoothness and alignment quality is deferred future work —
+  no quantitative claims are made.
 
 ## Manual testing procedure (when ready)
 

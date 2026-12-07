@@ -79,7 +79,8 @@ conventional, explainable mathematics and state machines:
 | Visibility validation | Configurable threshold gate on shared, normalised visibility scores |
 | Positioning guidance | Boundary-margin + visibility evidence rules mapped to stable message ids, with N-frame hysteresis |
 | Reference capture | Validity-gated window; representative frame = the valid frame whose angle is closest to the window's median angle |
-| Ghost overlay | Torso-relative normalisation (mid-hip anchor, torso-length scale) + re-anchoring to the live pose; one shared video→canvas transform |
+| One Euro landmark smoothing | Speed-adaptive low-pass filter per axis per landmark; visual rendering only |
+| Animated ghost playback | Elapsed-time interpolation of recorded frames with gap honesty (unavailable across long gaps) |
 | Session aggregation | Observation-driven max-angle, engine-authoritative pause count, valid-frame ratio |
 | Measurement freshness | performance.now()-based staleness guard for display |
 | Repetition recognition (Phase 2, experimental) | Time-hysteresis finite state machine over the angle series; observed cycles, FPS-independent |
@@ -87,29 +88,32 @@ conventional, explainable mathematics and state machines:
 | Body alignment analysis (Phase 2, experimental) | Aspect-correct torso/shoulder geometry, scale-invariant fractions, phase-guarded reference comparison |
 | 3D pose analysis (Phase 2, experimental) | World-landmark vector angles and orientation estimates |
 
-These are deterministic, testable (188 unit tests) and tunable —
-deliberately lightweight for smartphone browsers.
+These are deterministic, testable (the engine modules carry 600+
+automated tests across the suite) and tunable — deliberately
+lightweight for smartphone browsers.
 
 ## Verification status (honest table)
 
 | Capability | Status |
 |---|---|
-| Landmark detection on a live camera | **Unverified in real browser** (module complete; manual test pending) |
+| Landmark detection on a live camera | **Verified qualitatively on a real camera** (4 Dec 2026, smoothed skeleton follows movement); systematic testing deferred |
 | Aspect-correct angle math | Unit-verified with synthetic landmarks incl. portrait/landscape |
-| Ghost alignment (canvas ≠ video, DPR, mirroring) | Unit-verified numerically; **visual verification pending** |
-| Stable reference capture | Unit-verified; **real-camera usability pending** |
-| Positioning guidance correctness | Unit-verified rules; **live-condition behaviour pending** |
+| Ghost alignment (canvas ≠ video, DPR, mirroring) | Unit-verified numerically; qualitative real-camera confirmation |
+| Reference capture (uploaded-video pipeline) | Unit-verified; real-video usability confirmed in integrated use |
+| Positioning guidance correctness | Unit-verified rules; qualitative live-condition confirmation |
 | Session aggregation + pause counting | Unit-verified incl. end-while-paused contract |
-| Lite vs Full benchmark | **Harness ready (`sandbox/diagnostics.html`); no measurements collected** |
-| Goniometer accuracy | **Procedure ready (`docs/goniometer-testing.md`); no data** |
-| Repetition counting | Unit-verified state machine; **real-camera accuracy vs manual counts pending** |
-| Body alignment observations | Unit-verified geometry; **live false-positive rate pending** |
-| Stable peak estimator | Unit-verified; **comparison vs production max pending** |
-| 3D angle / orientation | Unit-verified math; **agreement vs 2D pending; not assumed more accurate** |
+| Landmark visual smoothing | Unit-verified; qualitatively confirmed on real camera (jitter reduction observed; quantitative benchmarking not performed) |
+| Lite vs Full benchmark | **Harness ready (`sandbox/diagnostics.html`); no systematic measurements collected** |
+| Goniometer accuracy comparison | **Deferred future work — no data; no clinical accuracy claim made** |
+| Repetition counting | Unit-verified state machine; real-camera accuracy vs manual counts pending |
+| Body alignment observations | Unit-verified geometry; live false-positive rate pending |
+| Stable peak estimator | Unit-verified; comparison vs production max pending |
+| 3D angle / orientation | Unit-verified math; agreement vs 2D pending; not assumed more accurate |
 
-No benchmark or accuracy numbers exist yet. Any performance claims in
-the demo must come from the CSV/JSON exports of the diagnostics page
-and the goniometer worksheet, after genuine measurement.
+No benchmark or accuracy numbers exist. Any performance claims in the
+demo must come from genuine measurements — the systematic collection
+(diagnostics exports, accuracy comparison against a reference tool) is
+deferred future work.
 
 ## Model benchmarking methodology (development only)
 

@@ -53,15 +53,15 @@ The movement engine and backend support recording, previewing, patient-reported 
 
 Baseline, current measured angle and professionally prescribed target are kept separate. Patients should never force themselves to match the ghost's timing or range.
 
-### Guided Rehabilitation Experience — In Development
+### Guided Rehabilitation Experience
 
-Our target interface brings together three complementary layers:
+The integrated session experience brings together:
 
-1. A small, professionally approved exercise demonstration video in the top-left corner.
+1. A standard exercise demonstration video when the patient has no personal reference yet.
 2. The patient's live camera feed with skeleton and estimated shoulder angle tracking.
-3. A personalised animated ghost overlaid on the live camera feed.
+3. A personalised animated ghost overlaid on the live camera feed, with the static ghost as fallback.
 
-Simple English voice prompts are also a priority addition, using browser speech synthesis for positioning, tracking and session guidance. These enhancements are informed by our target user's feedback and remain subject to integration and testing.
+Simple English voice prompts use browser speech synthesis for positioning, tracking and session guidance. Repetition counting, body alignment observations and enhanced analytics are implemented at engine level and remain experimental pending real-camera validation.
 
 ### Personal Progress & Recovery Passport
 
@@ -69,13 +69,12 @@ Session summaries and pain diary entries support historical mobility trends, act
 
 ## Intended User Journey
 
-1. Position the camera for the supported shoulder exercise.
-2. Record and preview a personalised movement reference.
-3. Confirm reported professional approval and save the reference.
-4. Begin a guided session with live tracking and the animated ghost.
-5. Pause or stop when necessary.
-6. Record pain and daily activity difficulties.
-7. Review progress and optionally share the Recovery Passport.
+1. Continue as a guest or create an account to keep progress across devices.
+2. Choose a standard exercise from the library (demo video included) or upload a short phone video of your own movement to create a personalised reference.
+3. Review the analysed reference, confirm reported professional approval and save it.
+4. Begin a guided session with live tracking, the animated ghost and voice guidance.
+5. Pause or stop when necessary; pain and stop conditions are recorded at check-in.
+6. Review progress and optionally share the Recovery Passport.
 
 ## 🛠️ Technology Stack
 
@@ -165,20 +164,39 @@ The production output is generated in `dist/`. Windows PowerShell users with scr
 
 ## 🧪 Testing & Validation
 
-Verified development milestone — 4 December 2026:
+Verified development milestone — 7 December 2026:
 
 | Verification | Result |
 | --- | --- |
-| Automated regression tests | 424 passed |
-| Firestore security rules tests | 16 passed |
-| Firebase cloud smoke tests | 7 passed |
-| TypeScript checks | Passed |
+| Automated regression tests (default offline run) | 604 passed, 49 skipped (opt-in emulator/cloud suites) |
+| Reference-bundle rules + e2e emulator suites | 11 passed (opt-in, with emulators) |
+| Firestore security rules tests | 18 passed (emulator) |
+| Firebase cloud smoke tests | 7 passed (opt-in, team project) |
+| TypeScript strict checks | Passed |
 | Production build | Passed |
 | Production dependency audit | 0 reported vulnerabilities at verification |
 
-Cloud smoke testing verified storage, retrieval, replacement and deletion of animated movement references, including a synthetic sequence containing **300 frames and 9,900 landmarks**. Firestore security rules and the movement-sequence indexing exemption have been deployed to the team project.
+Cloud smoke testing verified storage, retrieval, replacement and deletion of animated movement references, including a synthetic sequence containing **300 frames and 9,900 landmarks**. The atomic reference bundle (static + animated sequence saved in one Firestore batch, all-or-nothing) is covered by batch-level rules tests and end-to-end adapter tests. Firestore security rules and the movement-sequence indexing exemption have been deployed to the team project.
 
-These results are a dated engineering milestone, not a live CI badge or evidence of clinical effectiveness. Development dependency audit findings remain outstanding.
+These results are a dated engineering milestone, not a live CI badge or evidence of clinical effectiveness. Real-camera usability testing is limited to qualitative verification so far; systematic physical validation (goniometer accuracy comparison, repetition-count accuracy, smartphone conditions) is deferred future work. Development dependency audit findings remain outstanding.
+
+**Known open issue:** a reference save was reported failing in the team
+production environment on 7 December 2026. The same bundle passes all
+automated rules and end-to-end emulator tests, so the root cause is under
+investigation in the production configuration and is not yet confirmed
+resolved.
+
+### Verification levels
+
+To keep claims honest, we distinguish five levels:
+
+| Level | Meaning | Examples |
+| --- | --- |
+| Implemented | Code exists, typed, exported | All product features |
+| Automated verification | Unit/rules/emulator tests on synthetic data | 604 passed offline; 49 skipped are opt-in emulator/cloud suites |
+| Confirmed manual verification | Performed on a real camera | Initialisation, tracking, angle readouts, ghost alignment, jitter smoothing (qualitative, 4 Dec 2026) |
+| Experimental | Implemented and unit-tested, deliberately isolated from the patient experience | Repetition counting, body alignment observations, stable peak, 3D pose (see `docs/movement-intelligence.md`) |
+| Deferred physical accuracy validation | Not performed; no accuracy claims made | Goniometer angle comparison, Lite-vs-Full benchmark, smartphone condition matrix |
 
 ### Run Tests
 
@@ -187,16 +205,17 @@ npx vitest run --exclude "**/firestore.rules.test.ts" --exclude "**/smoke.moveme
 npx tsc --noEmit
 ```
 
-For security rules tests, start the Firestore emulator (Firebase CLI and compatible Java required):
+For security rules and emulator suites, start the emulators (Firebase CLI and a JDK 11+ required):
 
 ```bash
-firebase emulators:start --only firestore --project demo-defrost
+firebase emulators:start --only auth,firestore --project demo-defrost
 ```
 
 In a separate terminal:
 
 ```bash
 npx vitest run src/services/__tests__/firestore.rules.test.ts
+AUTH_EMULATOR=1 npx vitest run src/services/__tests__/e2e.reference-bundle.emulator.test.ts
 ```
 
 See [technical documentation](docs/) for further implementation and testing details. The cloud smoke suite is an explicit opt-in test against the team Firebase project; ordinary development should use local tests.
@@ -216,19 +235,64 @@ DeFrost is a monitoring companion, not a clinically validated medical device or 
 
 ## 🚀 Development Roadmap
 
-| Milestone | Status as of 4 December 2026 |
+| Milestone | Status as of 7 December 2026 |
 | --- | --- |
-| Movement engine and animated ghost engine | Implemented; real-camera validation ongoing |
-| Firebase backend, security rules and indexes | Implemented, tested and merged |
-| Frontend integration | In progress |
-| Exercise demonstration and English voice guidance | Priority additions |
+| Movement engine, animated ghost and voice guidance | Implemented and integrated; systematic real-camera validation deferred |
+| Firebase backend, security rules, indexes and write recovery | Implemented, tested and merged |
+| Frontend integration (exercise policy, reference gates, save outcomes) | Implemented and merged |
+| Exercise library with demonstration videos | Implemented |
 | Initial target-user interview | Completed |
 | Integrated patient usability testing | Pending |
 | Final public deployment | Pending |
 
-Further enhancements, subject to time and validation: repetition counting, body alignment and compensation observations, and enhanced movement analytics.
+Deferred future work: physical accuracy validation against goniometer measurements, repetition counting and body alignment observations (implemented at engine level, experimental), and multilingual support.
 
 Our priority is a reliable, complete experience for the initial supported exercise before expanding scope.
+
+## 📚 Credits & Attribution
+
+DeFrost builds on the following third-party work. Licence information is
+taken from each package's published licence declaration; we do not claim
+endorsement by any of these projects.
+
+**Pose estimation (the AI core):**
+- [MediaPipe Tasks Vision](https://developers.google.com/mediapipe) v0.10
+  (`@mediapipe/tasks-vision`, Apache-2.0) by the Google MediaPipe team —
+  on-device pose estimation.
+- [BlazePose GHUM](https://developers.google.com/mediapipe/solutions/vision/pose_landmarker)
+  neural networks by Google Research — pretrained; we did not train,
+  fine-tune or modify them. The model files are loaded at runtime from
+  Google's public `storage.googleapis.com/mediapipe-models` hosting.
+
+**Platform and libraries:**
+- [Firebase](https://firebase.google.com) v11 (Apache-2.0) by Google —
+  Authentication, Cloud Firestore and Hosting.
+- [React](https://react.dev) v19 and React DOM (MIT) by Meta and the
+  React community.
+- [Recharts](https://recharts.org) v3 (MIT) — progress visualisation.
+- [lucide-react](https://lucide.dev) v1 (ISC) — interface icons.
+- [Tailwind CSS](https://tailwindcss.com) v3 (MIT) and PostCSS/Autoprefixer
+  (MIT) — styling.
+- [Vite](https://vite.dev) v5 (MIT) — build tooling; Vitest v2 (MIT) —
+  automated testing; TypeScript v5 (Apache-2.0) by Microsoft.
+
+**Research:**
+- The visual landmark smoothing uses the One Euro Filter:
+  Casiez, J., Roussel, N. and Vogel, D. (2012). "1€ Filter: A Simple
+  Speed-based Low-pass Filter for Noisy Input in Interactive Systems."
+  *Proceedings of the ACM CHI Conference on Human Factors in Computing
+  Systems.* Our implementation was written from the published algorithm.
+
+**Assets:**
+- DeFrost logo and icons were created for this project by the team.
+- The exercise demonstration video and landmark data in
+  `public/exercises/` were recorded and prepared by the team.
+- No custom web fonts are used; the interface uses the browser's system
+  font stack.
+
+**Acknowledgement:**
+- Built for the **ILMUcode: Jom Bina Hackathon 2026** organised by
+  ILMUcode.
 
 ## 👥 Meet Team HackaHee
 

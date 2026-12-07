@@ -1,8 +1,8 @@
 # Backend Reliability — Failed-Write Recovery & Timestamp Policy (Member 3)
 
-For **Abigail (Member 2)**. Two changes on `fix/backend-reliability`:
-bounded in-memory write recovery and a consistent event-time policy. All new
-API surface is on the `DataApi` interface.
+For **Abigail (Member 2)**. Bounded in-memory write recovery and a
+consistent event-time policy (merged). All new API surface is on the
+`DataApi` interface.
 
 ## 1. Save outcomes (the screens' contract)
 
@@ -159,16 +159,18 @@ The movement engine's monotonic `startedAt`/`endedAt` (performance.now
 -derived, page-relative ms) are NOT epoch event times. Values before
 2001-09-09 (`PLAUSIBLE_EPOCH_MS`, a compatibility heuristic, not
 definitive validation) fall back to the confirmed server timestamp; else
-unknown. Yi Tong will land the proper epoch contract in the engine
-separately.
+unknown. The engine's dual-clock epoch contract has since landed
+(epoch `startedAt`/`endedAt` persisted by CameraScreen); the heuristic
+remains as a legacy-document fallback only.
 
-## 6. Frontend integration checklist
+## 6. Frontend integration checklist (all landed)
 
-1. Replace the two `catch(() => {})` handlers with the outcome pattern (§1).
-2. Render `timestampUnknown` entries as "time unknown" (they sort last).
+1. The `catch(() => {})` handlers use the outcome pattern (§1) with
+   post-session pending/failed banners.
+2. `timestampUnknown` entries render as "time unknown" (they sort last).
 3. Post-session banner states: saving/pending/saved/failed.
-4. Subscribe via `dataApi.subscribeToSaveOutcomes(...)` for final outcomes
-   of writes that returned `pending`.
-5. Preserve entryId + clientTimestamp + payload on manual diary retries (§5).
-6. CameraScreen should eventually pass `exerciseId` (coordinate with the
-   backend before mixing exercises in analytics).
+4. Save-outcome subscriptions consume final outcomes of writes that
+   returned `pending`.
+5. Manual diary retries preserve entryId + clientTimestamp + payload (§5).
+6. CameraScreen passes `exerciseId` on session summaries (per-exercise
+   analytics scoping).

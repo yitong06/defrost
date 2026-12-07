@@ -1,10 +1,10 @@
 # Patient Assessment & Atomic Reference Persistence — Integration (Member 3)
 
-For **Abigail (Member 2)** and **Yi Tong (Member 1)**. New backend capabilities
-on `feat/patient-assessment`: independent per-exercise assessments, atomic
-reference bundle persistence, and daily-activity persistence. All new methods
-are on the `DataApi` interface (`src/types/ui.ts`) — no direct service imports
-needed in screens.
+For **Abigail (Member 2)** and **Yi Tong (Member 1)**. Backend
+capabilities (merged via PR #15/#16 lineage): independent per-exercise
+assessments, atomic reference bundle persistence, and daily-activity
+persistence. All methods are on the `DataApi` interface
+(`src/types/ui.ts`) — no direct service imports needed in screens.
 
 ## 1. Patient assessments (NEW)
 
@@ -92,9 +92,8 @@ deleteReferenceBundle(): Promise<void>
 - **Critical distinction for the ReferenceSetup screen**: `sequence: null`
   means the patient explicitly chose static-only. If a sequence EXISTS but
   fails validation, `saveReferenceBundle` THROWS — it never silently saves
-  static-only. The current screen's `saveReferencePose` + catch-and-continue
-  flow should migrate to this single call; a rejected promise is a real
-  failure to surface, not a downgrade.
+  static-only. A rejected promise is a real failure to surface, not a
+  downgrade.
 - `deleteReferenceBundle` removes both reference documents in one batch;
   assessments survive.
 
@@ -130,16 +129,17 @@ line — coordinate if you're mid-edit on that screen).
 Messages are patient-friendly; `identity-changed` means "retry" (the sign-in
 changed mid-save; nothing was written).
 
-## 7. Frontend integration points (required for end-to-end)
+## 7. Frontend integration points (all landed)
 
 1. **CameraScreen**: assessment snapshot at session start (§2) + the
    baseline-establishment offer after a qualifying session (§1 gate) +
    `target != null` guidance guard.
-2. **ReferenceSetup**: migrate `handleSave` to `saveReferenceBundle` (§3) —
-   distinguish static-only choice from animated failure explicitly.
-3. **My progress / Share with physio**: pass the exercise filter and render
-   null targets as "none advised".
-4. **PostSessionCheckIn**: already wired (§4) — verify on device.
+2. **ReferenceSetup**: `handleSave` uses `saveReferenceBundle` (§3) —
+   static-only choice vs animated failure is distinguished explicitly.
+3. **My progress / Share with physio**: exercise filter passed; null
+   targets render as "none advised".
+4. **PostSessionCheckIn**: wired (§4).
 
-None of the above is claimed as end-to-end until these call sites adopt the
-new APIs; the backend and rules are covered by unit + emulator tests.
+The backend and rules are covered by unit + emulator tests, including
+the batch-level rules and e2e adapter suites for the atomic bundle
+(`referenceBundle.rules.test.ts`, `e2e.reference-bundle.emulator.test.ts`).

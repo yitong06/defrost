@@ -28,7 +28,16 @@ src/
     sessionObservation.ts   # start/pause/stop + observation records
     sessionAggregation.ts   # session-level summary for the backend
     movementLoop.ts         # rAF loop + duplicate-frame guard + teardown
+    oneEuroFilter.ts        # visual landmark smoothing (One Euro Filter)
+    animatedGhost.ts        # animated ghost alignment
+    ghostSequencePlayer.ts  # recorded-sequence playback
+    movementSequenceRecorder.ts # reference-sequence recording
+    exerciseCapabilities.ts # per-exercise measurement policy
+    referenceGating.ts      # reference activation gates
+    positioningGuidance.ts  # stabilised patient guidance
+    stableReferenceCapture.ts # window-based capture alternative (engine module; unused by the integrated upload pipeline — contract and configuration defaults documented in the module source)
     __tests__/              # Vitest unit tests (synthetic landmark data)
+  hooks/                    # Member 2 — React hooks (voice, auth status)
   components/               # Member 2 (Abigail)
   services/                 # Member 3 (Yonghee — Firebase)
 ```
@@ -165,15 +174,16 @@ before storage. This keeps alignment maths changeable without migrating
 stored data.
 
 The record is JSON-serialisable; `serialiseReference` /
-`parseReference` (with corruption rejection) are available. Three fields
-must be added to the backend's stored document: `videoWidth`,
-`videoHeight`, `referenceAngleDeg`. **Use this shared type instead of a
-local mirror** — the engine's `ReferencePoseRecord` is the single
-definition.
+`parseReference` (with corruption rejection) are available. The
+reference is now persisted through the atomic reference bundle
+(`src/services/referencePersistence.ts`), which saves the static
+record and animated sequence together in one Firestore batch;
+`saveReferenceBundle`/`deleteReferenceBundle` are the current API.
 
-Capture flow: `captureReference(...)` validates tracking quality first
-and returns `ok: false` with a reason on any failure — the stored
-reference is only replaced when `ok === true`. Approval is applied with
+Capture flow: the integrated upload pipeline samples the analysed
+video, gates each sample through landmark visibility, and routes the
+peak pose through `captureReference(...)` — validation runs first and
+a failed analysis produces no record. Approval is applied with
 `withApproval` after the patient confirms; it is patient-reported, never
 system-verified.
 
@@ -236,10 +246,13 @@ to the summary.
    `SessionAggregator.record(obs)` per observation;
    `summarise()` + `saveSessionSummary` on session end.
 4. On unmount: `teardownCameraSession(...)` and `aggregator.reset()`.
-5. Reference capture: `captureReference(...)` on the current frame
-   (validates tracking first); confirm dialog; then Yonghee's
-   `saveReferencePose`. Re-record through the same flow — a failed
-   capture returns `ok: false` and the stored reference stays.
+5. Reference capture: the integrated flow analyses an uploaded short
+   video (seek-based sampling through `PoseDetectionEngine` +
+   `beginAnalysisSession()`), picks the peak pose via
+   `captureReference(...)` and saves through the atomic
+   `saveReferenceBundle` (see `src/services/referencePersistence.ts`).
+   Re-record through the same flow — a failed analysis returns early
+   and the stored reference stays.
 
 ## Safety requirements (all members)
 
@@ -261,5 +274,5 @@ to the summary.
 - Ghost alignment assumes an upright torso (no rotation correction).
 - Uniform torso-length scaling approximates perspective at fixed
   camera distance (MVP assumption).
-- Manual browser/smartphone verification and goniometer accuracy
-  testing remain pending.
+- Systematic physical accuracy validation (e.g. goniometer comparison)
+  is deferred future work; no clinical accuracy claim is made.

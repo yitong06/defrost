@@ -1,8 +1,8 @@
-# Landmark Smoothing — CameraScreen Integration (Member 1 → Abigail)
+# Landmark Smoothing — CameraScreen Integration (Member 1)
 
-Three-line integration of the One Euro Filter `LandmarkSmoother` into
-the camera session screen. **Visual rendering only — the measurement
-pipeline is untouched.**
+The One Euro Filter `LandmarkSmoother` in the camera session screen.
+**Integrated into the product (CameraScreen.tsx). Visual rendering
+only — the measurement pipeline is untouched.**
 
 ## What it is
 
@@ -12,25 +12,13 @@ stationary (jitter vanishes), light smoothing during movement (no
 perceptible lag). Qualitatively confirmed on real camera 4 Dec 2026;
 quantitative benchmarking pending.
 
-## The three changes in `src/screens/CameraScreen.tsx`
+## The integration in `src/screens/CameraScreen.tsx` (as landed)
 
-**1. Create the smoother next to the other engine refs:**
+**1. The smoother lives with the other engine refs** (`LandmarkSmoother`
+imported from `../movement`), created per session in `setup()`.
 
-```tsx
-import { LandmarkSmoother } from '../movement'; // add to existing imports
-
-const smootherRef = useRef<LandmarkSmoother | null>(null);
-```
-
-**2. In `setup()`, after `movement.start()` (and in the draw loop's
-data source):** create it per session, and store the SMOOTHED landmarks
-for drawing — the measurement observations stay raw:
-
-```tsx
-smootherRef.current = new LandmarkSmoother(); // default params
-```
-
-In `handleObservation`:
+**2. In `handleObservation`:** the SMOOTHED landmarks are stored for
+drawing — the measurement observations stay raw:
 
 ```tsx
 // Measurements (obs, angles, comparison) keep RAW landmarks.
@@ -40,13 +28,8 @@ landmarksRef.current = smootherRef.current
   : landmarks;
 ```
 
-**3. Reset on teardown** (in both the cleanup function and
-`handleStopSession`, next to the other null-outs):
-
-```tsx
-smootherRef.current?.reset();
-smootherRef.current = null;
-```
+**3. Reset on teardown** (cleanup and `handleStopSession`, next to the
+other null-outs): `smootherRef.current?.reset()`.
 
 ## Why this is safe (verified by 16 unit tests)
 

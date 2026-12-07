@@ -1,7 +1,8 @@
-# Passport & Reference Integrity — Frontend Coordination Notes (Member 3)
+# Passport & Reference Integrity — Coordination Notes (Member 3)
 
-Pre-submission patch on `fix/passport-reference-integrity` (from main `9589328`).
-Three backend fixes; **two require Abigail's coordination before merging**.
+Fixes merged via PR #20 (stop-condition accuracy, reference retrieval
+error propagation, scoped shoulder side). This document records the
+semantics and the coordination points that landed with them.
 
 ## 1. Stop-condition accuracy (backend-only — one screen tweak recommended)
 
@@ -24,45 +25,18 @@ required since introduction, so none should exist) is skipped by the
 `!== undefined` retrieval check — conservative interpretation, never
 treated as an answer.
 
-**Screen change needed (ShareWithPhysio.tsx:142):** the current
-`summary.lastStopConditionReported ? 'Yes' : 'No'` renders null as "No".
-Recommended:
+ShareWithPhysio renders the tri-state honestly — `null` as "No check-in
+yet", explicit `true`/`false` as "Yes"/"No" — so a missing response is
+never displayed as an answered "No".
 
-```tsx
-value={
-  summary.lastStopConditionReported === null ? 'No check-in yet'
-  : summary.lastStopConditionReported ? 'Yes' : 'No'
-}
-```
-
-Until this lands, null silently renders "No" — acceptable (never a false
-"Yes"), but the distinction is worth one line.
-
-## 2. Reference retrieval errors (COORDINATION REQUIRED BEFORE MERGE)
+## 2. Reference retrieval errors (landed)
 
 `DataApi.getActiveReference` no longer swallows Firebase errors into
-`null`. It now returns `null` **only** when the reference document does not
+`null`. It returns `null` **only** when the reference document does not
 exist, and **propagates** permission/network errors.
 
-**App.tsx (line ~71) must handle the rejection explicitly:**
-
-```tsx
-void dataApi
-  .getActiveReference()
-  .then((saved) => {
-    if (!cancelled && saved) setReference(saved);
-  })
-  .catch(() => {
-    // Surface a retry state — do NOT silently clear the reference.
-    setReferenceLoadFailed(true); // your state; show "Couldn't load your
-    // reference — check your connection" with a Retry action.
-  });
-```
-
-Without this change, a transient error is now an **unhandled promise
-rejection** (better than silently losing the reference, but the retry state
-is the intended UX). Merge order: Abigail's App.tsx change should land
-first or in the same PR.
+App.tsx handles the rejection with a retry state
+(`referenceLoadFailed`) instead of silently clearing the reference.
 
 ## 3. Scoped shoulder side (backend-only)
 

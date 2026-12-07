@@ -1,19 +1,23 @@
 # DeFrost Comprehensive Manual Testing Procedure (Member 1)
 
-One procedure covering Phase 1 and Phase 2 movement-engine features.
-**Use consenting healthy volunteers first.** Never force prolonged or
-painful positions. Do not fabricate results — record what actually
-happens, including failures.
+One procedure covering the movement-engine features. **Use consenting
+healthy volunteers first.** Never force prolonged or painful positions.
+Do not fabricate results — record what actually happens, including
+failures.
 
 **Primary tool:** `npx vite` → http://localhost:5173/sandbox/diagnostics.html
-(dev only; Phase 1 and Phase 2 experimental panels). The Phase 1
-sandbox (http://localhost:5173/sandbox/cv-test.html) covers stable
-reference capture and ghost overlay. Smartphone tests need HTTPS
+(dev only; experimental panels). The sandbox at
+http://localhost:5173/sandbox/cv-test.html covers stable reference
+capture and ghost overlay, and /sandbox/animated-ghost.html covers
+animated ghost recording and playback. Smartphone tests need HTTPS
 (tunnel or deployed Firebase Hosting). Same-device, same-position,
 same-lighting for any comparison.
 
-**Nothing in this procedure has been performed yet** — it is prepared
-for genuine data collection only.
+**Status:** real-camera checks A1–A3, C1, E1–E4 were performed
+qualitatively on 4 December 2026 (initialisation, tracking, angle
+readouts, ghost alignment, jitter smoothing) with satisfactory results.
+Systematic data collection for the remaining sections is deferred —
+fill tables only from genuine runs.
 
 ## A. Camera and model initialisation
 
@@ -90,12 +94,15 @@ for genuine data collection only.
 
 **Data template (H4):** | t | 2D° | 3D° | diff° |
 
-## I. Goniometer paired measurements
+## I. Accuracy comparison — deferred
 
-Per `docs/goniometer-testing.md`: same exercise, fixed camera, 8–12
-paired observations per model, model column filled, MAE/RMSE/bias/
-max-error/valid-ratio computed from genuine data only. Comfortable
-positions only.
+A systematic accuracy comparison of the camera-estimated angle against
+a physical reference measurement (e.g. a goniometer held by a second
+person) is deferred future work. If performed later: same exercise,
+fixed camera, 8–12 paired observations across the comfortable range,
+record failures as "no reading", compute MAE/RMSE/bias from genuine
+rows only, and report the sample size and single-view 2D limitations
+alongside the numbers. No clinical accuracy claim is made from it.
 
 ## J. Smartphone (HTTPS)
 

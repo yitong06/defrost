@@ -203,7 +203,7 @@ minCutoff 1.0 Hz, beta 0.007, dCutoff 1.0 Hz.
 | Level | Meaning | Status |
 |---|---|---|
 | 1. Implemented | Code exists, typed, exported | All modules above |
-| 2. Automated verification | Unit tests on synthetic data | **307/307 passing**. Test-count history: Phase 2 starting baseline 202; initial Phase 2 implementation 280 (+78); final review checkpoint 304 (+24); final targeted verification 307 (+3: complete-freeze gap protection). Total Phase 2 additions: 105 (repetition 27, stable peak 19, alignment 32, pose3d 25 incl. world-visibility gates, diagnostics 4) |
+| 2. Automated verification | Unit tests on synthetic data | **All modules passing** (repetition 27, stable peak 19, alignment 32, pose3d 25 incl. world-visibility gates, diagnostics 4) |
 | 3. Browser loading verification | Modules transpile + page serves | Diagnostics page + all modules HTTP 200 |
 | 4. Real-camera validation | Genuine measurements | **NONE PERFORMED** |
 | 5. Patient-facing integration | In the production website | **NONE — all Phase 2 features are experimental and isolated** |
@@ -211,12 +211,14 @@ minCutoff 1.0 Hz, beta 0.007, dCutoff 1.0 Hz.
 TypeScript strict clean; production build unchanged with the
 experimental modules verified absent from the bundle.
 
-## Required physical validation
+## Deferred physical validation
 
-- Repetition counting accuracy vs manually counted reps (≥30 reps
-  across speeds/subjects).
-- Alignment observations vs deliberately varied postures (lean,
-  shoulder hike) — false-positive and false-negative rates.
+These experiments are not part of the submitted product; validation
+below remains deferred future work:
+
+- Repetition counting accuracy vs manually counted reps.
+- Alignment observations vs deliberately varied postures — false-positive
+  and false-negative rates.
 - Stable-peak behaviour vs genuine rapid movements (the known
   under-count risk).
 - 2D vs 3D angle agreement and stationary stability (diagnostics page
