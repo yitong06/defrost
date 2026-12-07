@@ -575,9 +575,9 @@ export function ReferenceSetup({
       hasSequence: sequence !== null,
       approved: review.approved === true,
       frameCount: sequence?.frames.length ?? 0,
-      targetDeg,
-      baselineAngle: record.baselineAngle,
-      staticFields: Object.keys(record).join(','),
+      // No health-related measurement values (angles) in diagnostics —
+      // counts and shapes only.
+      staticFieldCount: Object.keys(record).length,
     });
     void dataApi
       .saveReferenceBundle({

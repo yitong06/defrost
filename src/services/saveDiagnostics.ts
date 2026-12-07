@@ -14,13 +14,13 @@ export interface SaveDiagnostic {
   code: string | null;
   /** Error message with any long values truncated (no payload data). */
   message: string;
-  /** Shape summary: field names and counts, never values. */
-  shape: Record<string, string | number | boolean | null>;
+  /** Shape summary: field names, types and counts — never values. */
+  shape: Record<string, string | boolean | null>;
   at: string; // ISO time
 }
 
-function summariseShape(value: unknown, depth = 0): Record<string, string | number | boolean | null> {
-  const shape: Record<string, string | number | boolean | null> = {};
+function summariseShape(value: unknown, depth = 0): Record<string, string | boolean | null> {
+  const shape: Record<string, string | boolean | null> = {};
   if (value === null || value === undefined) return shape;
   if (typeof value !== 'object') return { type: typeof value };
   if (depth > 1) return { type: 'object' };
@@ -36,10 +36,12 @@ function summariseShape(value: unknown, depth = 0): Record<string, string | numb
         const nested = summariseShape(v, depth + 1);
         shape[key] = `map{${Object.keys(nested).join(',')}}`;
       }
-    } else if (typeof v === 'boolean' || typeof v === 'number') {
-      // Angles/sides are safe metadata, not personal health data: booleans
-      // and counts pass through; strings are summarised by LENGTH only.
+    } else if (typeof v === 'boolean') {
       shape[key] = v;
+    } else if (typeof v === 'number') {
+      // Numeric VALUES can be health-related measurements (angles, scores):
+      // never logged. Only the TYPE is reported.
+      shape[key] = 'number';
     } else if (typeof v === 'string') {
       shape[key] = `string[${v.length}]`;
     } else {
@@ -82,7 +84,9 @@ export function logSaveFailure(operation: string, err: unknown, payload?: unknow
   console.error(`[reference-save] FAILED ${operation}`, diagnostic);
 }
 
-/** Log which branch of the bundle save is being attempted. Dev-only. */
+/** Log which branch of the bundle save is being attempted. Dev-only.
+ * The detail values are caller-supplied and must be COUNTS/branch flags
+ * only — never measurement values (the call sites enforce this). */
 export function logSaveAttempt(
   operation: string,
   detail: Record<string, string | number | boolean | null>,
