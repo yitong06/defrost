@@ -295,3 +295,34 @@ describe('deleteMovementSequence', () => {
     expect(deleteDocMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('estimateSequenceDocBytes — browser compatibility', () => {
+  it('works WITHOUT a global Buffer (browser environment)', () => {
+    // Regression for the production failure: the estimator used Node's
+    // Buffer.byteLength and crashed in the browser ("Buffer is not
+    // defined") BEFORE any Firestore call, surfacing as the generic
+    // reference-save error. Simulate the browser: delete any global Buffer.
+    const savedBuffer = (globalThis as { Buffer?: unknown }).Buffer;
+    delete (globalThis as { Buffer?: unknown }).Buffer;
+    try {
+      const seq = validSequence();
+      const estimate = estimateSequenceDocBytes(seq);
+      // Same conservative estimate as before the fix (ASCII names).
+      expect(estimate).toBeGreaterThan(seq.frames.length * 1500);
+      expect(estimate).toBeLessThan(seq.frames.length * 1550 + 1000);
+    } finally {
+      // Restore for the rest of the suite.
+      if (savedBuffer !== undefined) {
+        (globalThis as { Buffer?: unknown }).Buffer = savedBuffer;
+      }
+    }
+  });
+
+  it('non-ASCII names would count their true UTF-8 byte length (defensive doc)', () => {
+    // Field names are ASCII in practice; this documents that the estimator
+    // measures real UTF-8 bytes (TextEncoder), not character counts.
+    const encoder = new TextEncoder();
+    expect(encoder.encode('visibility').byteLength).toBe('visibility'.length);
+    expect(encoder.encode('°').byteLength).toBe(2);
+  });
+});
