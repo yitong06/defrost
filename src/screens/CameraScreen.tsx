@@ -106,6 +106,20 @@ export function shouldMirrorDemoVideo(sessionSide: 'left' | 'right'): boolean {
 }
 
 /**
+ * Flip ghost canvas points horizontally (x → width − x): the display-space
+ * equivalent of CSS scaleX(-1) on a video. Used so the ghost overlay
+ * follows the mirrored personal reference video — DISPLAY ONLY, the
+ * computed ghost points (and everything upstream: landmarks, angles,
+ * engine) are untouched. Double-safe: flipping twice restores the input.
+ */
+export function flipPointsX<T extends { x: number; y: number }>(
+  points: T[],
+  canvasWidth: number,
+): T[] {
+  return points.map((p) => ({ ...p, x: canvasWidth - p.x }));
+}
+
+/**
  * The demo player shows either the caller-supplied clip (standard
  * exercise asset) or the registry's default clip. Mirroring is a decision
  * about the STANDARD asset only: a caller-supplied personal reference
@@ -384,6 +398,13 @@ export function CameraScreen({
   // Draw loop: clear, draw live skeleton, draw ghost when a reference is
   // provided. Mirroring is applied exactly ONCE inside the renderers via
   // mirrored: true; the video element is CSS-mirrored to match.
+  // Personal video display mirror: the patient's saved viewing preference
+  // from the reference review (device-local). Display-only — it drives the
+  // video CSS flip below AND the ghost display-follow flip in the draw
+  // loop, so the reference movement renders in the same orientation as
+  // the video the patient follows. The uploaded file, its landmarks, the
+  // tracking and the measurements are all untouched.
+  const personalVideoMirrored = referenceVideoUrl !== null && readPersonalVideoMirrorPref();
   // Animated ghost (Follow Yourself 2.0): when a recorded sequence is
   // available it plays through the GhostSequencePlayer and aligns via the
   // SAME static-ghost transform; the static record is the fallback.
@@ -401,6 +422,14 @@ export function CameraScreen({
     const seqPlayer = sequence ? new GhostSequencePlayer(sequence, { loop: true }) : null;
     seqPlayerRef.current = seqPlayer;
     if (seqPlayer?.isLoaded) seqPlayer.play();
+    // Ghost display-follow: when the personal video is mirrored for display,
+    // the ghost must flip with it so the reference movement renders in the
+    // SAME orientation as the video the patient is following. The extra flip
+    // is a display-coordinate transform only (canvas x → width − x after the
+    // ghost points are computed, mirroring what scaleX(-1) does to the video
+    // pixel grid) — landmarks, angles and the engine are untouched, and the
+    // standard-exercise in-memory sequence mirror is not applied here.
+    const ghostDisplayFlip = personalVideoMirrored;
 
     function draw() {
       const canvas = canvasRef.current;
@@ -437,15 +466,20 @@ export function CameraScreen({
             // ghost — never draw a stale frame.
             if (points) {
               void frameAngleDeg;
-              drawGhostSkeleton(ctx, points, seqPlayer.state.currentFrame?.landmarks ?? null, {
-                // High-contrast ghost for older adults: amber-green, thicker,
-                // clearly visible against any background while staying visually
-                // distinct from the cyan live skeleton.
-                lineColor: 'rgba(52, 211, 153, 0.95)',
-                jointColor: 'rgba(253, 230, 138, 1)',
-                lineWidth: 5,
-                jointRadius: 7,
-              });
+              drawGhostSkeleton(
+                ctx,
+                ghostDisplayFlip ? flipPointsX(points, canvas.width) : points,
+                seqPlayer.state.currentFrame?.landmarks ?? null,
+                {
+                  // High-contrast ghost for older adults: amber-green, thicker,
+                  // clearly visible against any background while staying visually
+                  // distinct from the cyan live skeleton.
+                  lineColor: 'rgba(52, 211, 153, 0.95)',
+                  jointColor: 'rgba(253, 230, 138, 1)',
+                  lineWidth: 5,
+                  jointRadius: 7,
+                },
+              );
             }
           } else if (reference) {
             const ghostPoints = computeGhostPoints(
@@ -457,15 +491,22 @@ export function CameraScreen({
               canvas.height,
               true,
             );
-            drawGhostSkeleton(ctx, ghostPoints, reference.landmarks, {
-              // High-contrast ghost for older adults: amber-green, thicker,
-              // clearly visible against any background while staying visually
-              // distinct from the cyan live skeleton.
-              lineColor: 'rgba(52, 211, 153, 0.95)',
-              jointColor: 'rgba(253, 230, 138, 1)',
-              lineWidth: 5,
-              jointRadius: 7,
-            });
+            drawGhostSkeleton(
+              ctx,
+              ghostDisplayFlip && ghostPoints
+                ? flipPointsX(ghostPoints, canvas.width)
+                : ghostPoints,
+              reference.landmarks,
+              {
+                // High-contrast ghost for older adults: amber-green, thicker,
+                // clearly visible against any background while staying visually
+                // distinct from the cyan live skeleton.
+                lineColor: 'rgba(52, 211, 153, 0.95)',
+                jointColor: 'rgba(253, 230, 138, 1)',
+                lineWidth: 5,
+                jointRadius: 7,
+              },
+            );
           }
         }
       }
@@ -477,7 +518,10 @@ export function CameraScreen({
       if (rafId !== null) cancelAnimationFrame(rafId);
       seqPlayer?.stop();
     };
-  }, [reference, sequence]);
+    // personalVideoMirrored is read once per effect run: the preference is
+    // saved with the reference (before the session starts), so a session
+    // renders consistently; a mid-session change is not a supported flow.
+  }, [reference, sequence, personalVideoMirrored]);
 
   /**
    * Terminal stop: aggregate the session, persist ONE summary (skipping
@@ -643,11 +687,6 @@ export function CameraScreen({
   // left unmirrored — the flip decision is tied to the standard asset's
   // recorded shoulderSide, which a personal clip does not share).
   const demoMirrored = isStandardDemoClip(demoSrc) && shouldMirrorDemoVideo(exercise.shoulderSide);
-  // Personal video display mirror: the patient's saved viewing preference
-  // from the reference review (device-local). Display-only CSS flip — the
-  // uploaded file, its landmarks, the tracking and the ghost are all
-  // untouched; only the video's playback orientation changes.
-  const personalVideoMirrored = referenceVideoUrl !== null && readPersonalVideoMirrorPref();
 
   // Status line shown on the camera overlay + desktop status card.
   const statusText = freezeWarning

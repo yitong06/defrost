@@ -9,7 +9,7 @@
 //     landmark identity swapping),
 //   - personal references are never mirrored.
 import { describe, expect, it, vi } from 'vitest';
-import { shouldMirrorDemoVideo, DEFAULT_DEMO_VIDEO } from '../CameraScreen';
+import { shouldMirrorDemoVideo, DEFAULT_DEMO_VIDEO, flipPointsX } from '../CameraScreen';
 import {
   mirrorLandmarks,
   mirrorStandardSequence,
@@ -168,5 +168,47 @@ describe('active exercise choice persistence (practice side)', () => {
   it('cleans up after itself', () => {
     writeActiveExerciseChoice(null);
     expect(localStorage.getItem(ACTIVE_EXERCISE_STORAGE_KEY)).toBeNull();
+  });
+});
+
+describe('flipPointsX (personal video ghost display-follow)', () => {
+  // The ghost canvas points flip when the personal video is mirrored, so
+  // the reference movement renders in the same orientation as the video.
+  it('reflects canvas x around the canvas centre (display flip)', () => {
+    const flipped = flipPointsX(
+      [
+        { x: 100, y: 200 },
+        { x: 360, y: 210 },
+      ],
+      720,
+    );
+    expect(flipped[0]!.x).toBe(620); // 720 - 100
+    expect(flipped[1]!.x).toBe(360); // 720 - 360 (centre point fixed)
+    expect(flipped[0]!.y).toBe(200); // y untouched
+  });
+
+  it('flipping twice restores the input (no double mirroring)', () => {
+    const points = [
+      { x: 30, y: 40 },
+      { x: 500, y: 60 },
+    ];
+    const twice = flipPointsX(flipPointsX(points, 640), 640);
+    expect(twice[0]!.x).toBe(30);
+    expect(twice[1]!.x).toBe(500);
+  });
+
+  it('is a pure transformation (input array not mutated)', () => {
+    const points = [{ x: 10, y: 20 }];
+    flipPointsX(points, 300);
+    expect(points[0]!.x).toBe(10);
+  });
+
+  it('preserves extra point fields (generic points, not just x/y)', () => {
+    const points: Array<{ x: number; y: number; id: string }> = [
+      { x: 5, y: 6, id: 'hip' },
+    ];
+    const flipped = flipPointsX(points, 100);
+    expect(flipped[0]!.id).toBe('hip');
+    expect(flipped[0]!.x).toBe(95);
   });
 });
