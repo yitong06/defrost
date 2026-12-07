@@ -79,7 +79,26 @@ const ERROR_MESSAGES: Record<CameraError['code'], string> = {
  * (public/exercises). Kept in sync with index.json by convention; the
  * DemoVideoPlayer self-hides if the file is ever missing.
  */
-const DEFAULT_DEMO_VIDEO = '/exercises/pendulum-swing.mp4';
+export const DEFAULT_DEMO_VIDEO = '/exercises/pendulum-swing.mp4';
+
+/**
+ * The anatomical shoulder actually demonstrated in the default clip,
+ * verified from the clip's precomputed landmark sequence (the RIGHT
+ * wrist/elbow carry the movement). Kept in sync with the clip by
+ * convention — mirroring the demo for the opposite side is display-only
+ * and never touches landmark identity.
+ */
+const DEFAULT_DEMO_SHOULDER_SIDE = 'right';
+
+/**
+ * Whether the standard demonstration clip must be horizontally mirrored
+ * for this session: mirrored only when the session works the shoulder
+ * OPPOSITE to the one demonstrated in the recording. Exported for
+ * regression tests; display-only (CSS flip), never touches landmarks.
+ */
+export function shouldMirrorDemoVideo(sessionSide: 'left' | 'right'): boolean {
+  return sessionSide !== DEFAULT_DEMO_SHOULDER_SIDE;
+}
 
 function formatAngle(value: number | null): string {
   return value === null || !Number.isFinite(value) ? '-' : `${Math.round(value)}°`;
@@ -596,6 +615,13 @@ export function CameraScreen({
     : 'not available';
 
   const demoSrc = demoVideoUrl ?? DEFAULT_DEMO_VIDEO;
+  // Mirror the standard demo clip when the session works the shoulder
+  // OPPOSITE to the one demonstrated in the recording, so the moving arm
+  // appears on the patient's working side. Display-only CSS flip: the
+  // ghost overlay anchors to the patient's live torso and is unaffected,
+  // and personal reference videos are never mirrored here (they are shown
+  // unmirrored via referenceVideoUrl, outside DemoVideoPlayer).
+  const demoMirrored = shouldMirrorDemoVideo(exercise.shoulderSide);
 
   // Status line shown on the camera overlay + desktop status card.
   const statusText = freezeWarning
@@ -782,7 +808,7 @@ export function CameraScreen({
             ) : (
               <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
                 <p className="text-lg font-medium text-slate-800">How to do it</p>
-                <DemoVideoPlayer src={demoSrc} />
+                <DemoVideoPlayer src={demoSrc} mirrored={demoMirrored} />
               </div>
             )}
           </div>
@@ -939,7 +965,7 @@ export function CameraScreen({
                   demonstration clip whenever no personal video is present
                   (the blob URL never survives a page refresh). */}
               <p className="text-lg font-medium text-slate-800">How to do it</p>
-              <DemoVideoPlayer src={demoSrc} />
+              <DemoVideoPlayer src={demoSrc} mirrored={demoMirrored} />
               {reference && (
                 <p className="mt-2 text-base text-slate-500">
                   Your saved reference is still shown as an outline. To also see your
