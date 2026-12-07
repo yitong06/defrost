@@ -22,6 +22,10 @@ import { Card } from '../components/Card';
 import { drawSkeleton } from '../movement/skeletonRenderer';
 import { useDataApi } from '../DataApiContext';
 import { AuthError, ensureSignedIn } from '../services/auth';
+import {
+  readPersonalVideoMirrorPref,
+  writePersonalVideoMirrorPref,
+} from '../services/personalVideoMirrorPref';
 import type { ActiveExercise } from '../services/standardExercises';
 
 interface ReferenceSetupProps {
@@ -283,6 +287,13 @@ export function ReferenceSetup({
   // the saved screen must say so instead of claiming full success.
   const [sequenceSaveFailed, setSequenceSaveFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  // DISPLAY-only mirror for the uploaded personal video: some recordings
+  // show the movement on the side opposite to what the patient finds
+  // natural to follow. Persisted device-locally with the save; never
+  // touches the video file, the landmark data or any measurement.
+  const [videoMirrored, setVideoMirrored] = useState(() =>
+    readPersonalVideoMirrorPref(),
+  );
   const [deleting, setDeleting] = useState(false);
   const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
 
@@ -583,6 +594,9 @@ export function ReferenceSetup({
       })
       .then(() => {
         const savedSequence = sequence && review.approved ? sequence : null;
+        // Persist the display-mirror preference with the save so the
+        // session plays the video the same way it was previewed.
+        writePersonalVideoMirrorPref(videoMirrored);
         onReferenceSaved(record, savedSequence, review.videoUrl);
         setReview({ ...review, record, sequence: savedSequence });
         setSequenceSaveFailed(false);
@@ -883,7 +897,25 @@ export function ReferenceSetup({
                 controls
                 playsInline
                 className="mt-3 w-full rounded-xl bg-slate-900"
+                style={videoMirrored ? { transform: 'scaleX(-1)' } : undefined}
               />
+              {/* DISPLAY-only mirror toggle: flips the video preview (and
+                  its session playback) horizontally. The saved reference
+                  data — landmarks, angles, ghost — is never affected. */}
+              <label className="mt-3 flex min-h-[48px] items-center gap-3 rounded-xl bg-slate-50 px-4 py-2 ring-1 ring-slate-200">
+                <input
+                  type="checkbox"
+                  checked={videoMirrored}
+                  onChange={(e) => setVideoMirrored(e.target.checked)}
+                  className="h-5 w-5 rounded border-slate-400 text-sky-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                />
+                <span className="text-base font-medium text-slate-800">
+                  Mirror video
+                </span>
+                <span className="text-base text-slate-500">
+                  Show this movement flipped, if it is easier to follow.
+                </span>
+              </label>
               {/* Timeline marker: where in the movement the reference was picked. */}
               <div className="mt-2 h-3 w-full rounded-full bg-slate-200">
                 <div

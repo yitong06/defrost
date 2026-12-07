@@ -24,6 +24,7 @@ import type {
 } from '../movement/types';
 import type { SessionSummaryEntry } from '../types/ui';
 import { useDataApi } from '../DataApiContext';
+import { readPersonalVideoMirrorPref } from '../services/personalVideoMirrorPref';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { DemoVideoPlayer } from '../components/DemoVideoPlayer';
@@ -642,6 +643,11 @@ export function CameraScreen({
   // left unmirrored — the flip decision is tied to the standard asset's
   // recorded shoulderSide, which a personal clip does not share).
   const demoMirrored = isStandardDemoClip(demoSrc) && shouldMirrorDemoVideo(exercise.shoulderSide);
+  // Personal video display mirror: the patient's saved viewing preference
+  // from the reference review (device-local). Display-only CSS flip — the
+  // uploaded file, its landmarks, the tracking and the ghost are all
+  // untouched; only the video's playback orientation changes.
+  const personalVideoMirrored = referenceVideoUrl !== null && readPersonalVideoMirrorPref();
 
   // Status line shown on the camera overlay + desktop status card.
   const statusText = freezeWarning
@@ -823,6 +829,7 @@ export function CameraScreen({
                   playsInline
                   muted
                   className="mt-2 w-full rounded-xl bg-slate-900"
+                  style={personalVideoMirrored ? { transform: 'scaleX(-1)' } : undefined}
                 />
               </div>
             ) : (
@@ -977,6 +984,7 @@ export function CameraScreen({
                 playsInline
                 muted
                 className="mt-3 w-full rounded-xl bg-slate-900"
+                style={personalVideoMirrored ? { transform: 'scaleX(-1)' } : undefined}
               />
             </Card>
           ) : (
