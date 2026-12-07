@@ -19,9 +19,14 @@ import {
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 
+// OPT-IN: rules tests need the Firestore emulator. Without RULES_EMULATOR=1
+// the suite is skipped (a plain `vitest run` cannot assume the emulator is
+// up — an unreachable emulator must never fail the suite, and the cleanup
+// hook must not crash on an uninitialised environment).
+const OPT_IN = process.env.RULES_EMULATOR === '1';
 const PROJECT_ID = 'defrost-rules-test';
 
-let testEnv: RulesTestEnvironment;
+let testEnv: RulesTestEnvironment | undefined;
 
 function landmark() {
   return { x: 0.5, y: 0.4, z: 0, visibility: 0.95 };
@@ -77,11 +82,16 @@ beforeAll(async () => {
   });
 });
 
+describe.skipIf(!OPT_IN)('firestore rules suite (opt-in: RULES_EMULATOR=1)', () => {
 beforeEach(async () => {
+  if (!testEnv) return;
   await testEnv.clearFirestore();
 });
 
 afterAll(async () => {
+  // Guarded: beforeAll may have failed (emulator unreachable) leaving
+  // testEnv uninitialised — cleanup must not crash over the original error.
+  if (!testEnv) return;
   await testEnv.cleanup();
 });
 
@@ -305,5 +315,12 @@ describe('existing rules regression (static reference, sessions, diary)', () => 
     await setup.doc('users/uid-a/sessions/first').set(summary);
     const db = owner('uid-a').firestore();
     await assertFails(db.doc('users/uid-a/sessions/first').update({ pauseCount: 5 }));
+  });
+});
+});
+
+describe.skipIf(OPT_IN)('firestore rules suite — NOT ENABLED', () => {
+  it('is skipped: opt-in required (RULES_EMULATOR=1 + Firestore emulator running)', () => {
+    // Deliberately inert.
   });
 });
