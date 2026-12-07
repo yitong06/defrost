@@ -125,6 +125,17 @@ alongside the numbers. No clinical accuracy claim is made from it.
 
 **Data template:** | step | expected | observed | pass/fail |
 
+## J6. Standard-exercise practice-shoulder selection and mirroring
+
+| # | Test | Acceptance criteria |
+|---|---|---|
+| J6a | Right shoulder selected (clip's own side) | Demo video and ghost unmirrored; ghost arm on the patient's working side |
+| J6b | Left shoulder selected | Demo video CSS-flipped; ghost's moving arm on the patient's working side; angle tracks the patient's left arm |
+| J6c | Switch sides repeatedly, restart session | No stale orientation: video, ghost and toggle always agree |
+| J6d | Personal reference with practice-side choice active | Personal ghost/video unmirrored (unless the patient enabled their own display-mirror preference) |
+| J6e | Reload with a side selected | Choice persists; mirrored state identical after refresh |
+| J6f | Pendulum session either side | No angle/target/reference comparison shown (measurement policy) |
+
 ## K. Recording rules
 
 - Record device, browser, lighting, camera position, subject identity

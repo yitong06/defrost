@@ -81,6 +81,7 @@ conventional, explainable mathematics and state machines:
 | Reference capture | Validity-gated window; representative frame = the valid frame whose angle is closest to the window's median angle |
 | One Euro landmark smoothing | Speed-adaptive low-pass filter per axis per landmark; visual rendering only |
 | Animated ghost playback | Elapsed-time interpolation of recorded frames with gap honesty (unavailable across long gaps) |
+| Standard-exercise shoulder mirroring | Display-space x-reflection of the precomputed standard sequence (no landmark-index remapping); demo video CSS-flip; practice-side selection |
 | Session aggregation | Observation-driven max-angle, engine-authoritative pause count, valid-frame ratio |
 | Measurement freshness | performance.now()-based staleness guard for display |
 | Repetition recognition (Phase 2, experimental) | Time-hysteresis finite state machine over the angle series; observed cycles, FPS-independent |
@@ -103,6 +104,7 @@ lightweight for smartphone browsers.
 | Positioning guidance correctness | Unit-verified rules; qualitative live-condition confirmation |
 | Session aggregation + pause counting | Unit-verified incl. end-while-paused contract |
 | Landmark visual smoothing | Unit-verified; qualitatively confirmed on real camera (jitter reduction observed; quantitative benchmarking not performed) |
+| Standard-clip shoulder orientation & mirroring | Asset-evidence tests: the moving arm must match the declared shoulderSide; gate/video/selected-side consistency for both sides |
 | Lite vs Full benchmark | **Harness ready (`sandbox/diagnostics.html`); no systematic measurements collected** |
 | Goniometer accuracy comparison | **Deferred future work — no data; no clinical accuracy claim made** |
 | Repetition counting | Unit-verified state machine; real-camera accuracy vs manual counts pending |

@@ -35,6 +35,8 @@ src/
     exerciseCapabilities.ts # per-exercise measurement policy
     referenceGating.ts      # reference activation gates
     positioningGuidance.ts  # stabilised patient guidance
+    shoulderMirroring.ts    # standard-sequence display mirror (x → 1-x)
+    voiceGuidance.ts        # browser speech synthesis guidance (teammate-built)
     stableReferenceCapture.ts # window-based capture alternative (engine module; unused by the integrated upload pipeline — contract and configuration defaults documented in the module source)
     __tests__/              # Vitest unit tests (synthetic landmark data)
   hooks/                    # Member 2 — React hooks (voice, auth status)
@@ -66,6 +68,35 @@ Mirroring: the front camera is displayed CSS-mirrored
 (`transform: scaleX(-1)`). Both `drawSkeleton` and the ghost overlay
 accept a `mirrored` flag and mirror around the canvas centre exactly
 once. Use `mirrored: true` for the front camera.
+
+### Standard-exercise shoulder mirroring (implemented)
+
+A standard exercise clip demonstrates ONE anatomical shoulder. The
+patient picks their practice side on the exercise card; when it is
+opposite the demonstrated side:
+
+- The demonstration video and library thumbnail are CSS-mirrored
+  (`DemoVideoPlayer` / `Exercises`), display-only.
+- The standard sequence is mirrored IN MEMORY for the session
+  (`src/movement/shoulderMirroring.ts`): every landmark's x is reflected
+  (x → 1 - x) — a display-space flip with NO left/right landmark-index
+  swapping, because MediaPipe indices are anatomical labels and a
+  horizontal mirror does not relabel anatomy. The retagged sequence
+  (`shoulderSide` = practice side) passes the reference gates; the stored
+  JSON asset is never modified. Arm elevation angles are invariant under
+  the flip.
+- The standard clip's demonstrated shoulder is pinned to the shipped
+  asset's landmark evidence, asserted by
+  `src/screens/__tests__/standardAssetOrientation.test.ts` (a re-recorded
+  clip with the opposite moving arm fails the test instead of silently
+  mis-mirroring).
+
+Personal references are never mirrored by this logic. Personal reference
+PLAYBACK has an optional display-only mirror preference the patient
+chooses at reference review (`src/services/personalVideoMirrorPref.ts`,
+device-local); when enabled, the session flips the personal video and the
+computed ghost canvas points together (display coordinates only —
+stored landmarks, angles and tracking are untouched).
 
 ## Core types
 

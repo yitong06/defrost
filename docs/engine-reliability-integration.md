@@ -95,8 +95,8 @@ summary; a future enhancement, not required for correctness.
 
 ## Verification results (actual, at merge)
 
-597 passed | 38 skipped (Firebase-env/emulator-gated suites) | 1
-suite-load failure (firestore.rules — local emulator absent;
+At merge: 597 passed | 38 skipped (Firebase-env/emulator-gated suites) |
+1 suite-load failure (firestore.rules — local emulator absent;
 environment-dependent). TypeScript strict clean; production build ✓ 9.94s.
 30 new tests: clock contract (8), exercise capabilities (11), reference
 gating (12), analysis lifecycle (5), plus aggregator/test updates. No

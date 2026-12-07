@@ -193,7 +193,8 @@ change:
 - The 500 ms interpolation/hold threshold is an engineering parameter.
 - Phase synchronisation (following the patient's pace) is NOT
   implemented — recorded-time playback only, per the v1 scope.
-- Real-camera verification pending (see below).
+- Real-camera verification: qualitative only so far; systematic
+  validation deferred (see below).
 
 ## Automated verification vs real-camera verification
 
@@ -210,7 +211,7 @@ change:
   playback smoothness and alignment quality is deferred future work —
   no quantitative claims are made.
 
-## Manual testing procedure (when ready)
+## Manual testing procedure (sandbox; for systematic validation if performed)
 
 1. Start camera → live skeleton (smoothed) visible.
 2. Start Reference Recording → perform ONE slow comfortable abduction
