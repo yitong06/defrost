@@ -632,7 +632,7 @@ export function CameraScreen({
                 below-camera card — never squeezed beside the live camera
                 (it shrank the camera feed; the camera is the session). */}
             <div
-              className="relative w-full flex-1 overflow-hidden rounded-2xl bg-slate-900 shadow-sm ring-1 ring-slate-200"
+              className="relative w-full flex-1 sm:h-[clamp(360px,calc(100dvh-13rem),760px)] sm:w-auto sm:flex-none sm:mx-auto overflow-hidden rounded-2xl bg-slate-900 shadow-sm ring-1 ring-slate-200"
               style={{ aspectRatio: '3 / 4' }}
             >
               <video
