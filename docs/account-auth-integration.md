@@ -194,8 +194,10 @@ function useAccountStatus(): AccountStatus | null {
 - Passwords are handled exclusively by Firebase Authentication: never
   logged, never written to Firestore, never kept in custom browser storage.
 
-## Untested here
+## Verification
 
 The emulator suite (`auth.emulator.test.ts`) and unit suite (`auth.test.ts`)
-cover the service; frontend wiring (dialogs, blocking, state clearing) is
-yours to verify on device.
+cover the service. The frontend wiring (dialogs, account controls during
+sessions, identity-change state clearing) is integrated; systematic
+on-device verification of every dialog path remains part of the pending
+integrated usability testing.

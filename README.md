@@ -35,12 +35,11 @@ DeFrost aims to bridge the gap between professional physiotherapy and independen
 
 ## ✨ Core Features
 
-The following describes our intended integrated experience. Individual components are at different stages of implementation and validation.
-
 | Feature | What it offers |
 | --- | --- |
 | AI-powered movement tracking | Live pose estimation, skeleton visualisation, estimated shoulder angles and tracking confidence. |
 | Follow Yourself 2.0 | A personalised animated ghost of the patient's previously recorded movement. |
+| Standard exercise library | Preloaded exercise demonstration video with a precomputed guided ghost, a left/right practice-shoulder selection, and automatic demonstration mirroring for the opposite shoulder. |
 | Safety and pain monitoring | Pain recording, tracking-loss handling, pause and stop controls. |
 | Personal progress | Historical angle trends, activity consistency, pain diary and daily activity monitoring. |
 | Recovery Passport | An optional summary of recorded rehabilitation activity for the patient or physiotherapist. |
@@ -57,9 +56,9 @@ Baseline, current measured angle and professionally prescribed target are kept s
 
 The integrated session experience brings together:
 
-1. A standard exercise demonstration video when the patient has no personal reference yet.
+1. A standard exercise demonstration video when the patient has no personal reference yet — automatically mirrored when the patient practises on the shoulder opposite the one demonstrated, so the moving arm always appears on their working side. The patient chooses their practice shoulder (left/right) on the exercise card; the standard guided ghost follows the same orientation in memory.
 2. The patient's live camera feed with skeleton and estimated shoulder angle tracking.
-3. A personalised animated ghost overlaid on the live camera feed, with the static ghost as fallback.
+3. A personalised animated ghost overlaid on the live camera feed, with the static ghost as fallback. Personal reference playback includes an optional display-only mirror preference chosen by the patient at reference review; the saved landmarks, measurements and ghost data are never altered.
 
 Simple English voice prompts use browser speech synthesis for positioning, tracking and session guidance. Repetition counting, body alignment observations and enhanced analytics are implemented at engine level and remain experimental pending real-camera validation.
 
@@ -70,7 +69,7 @@ Session summaries and pain diary entries support historical mobility trends, act
 ## Intended User Journey
 
 1. Continue as a guest or create an account to keep progress across devices.
-2. Choose a standard exercise from the library (demo video included) or upload a short phone video of your own movement to create a personalised reference.
+2. Choose a standard exercise from the library and select which shoulder to practise; the demonstration video and guided ghost adapt to that choice. Or upload a short phone video of your own movement to create a personalised reference.
 3. Review the analysed reference, confirm reported professional approval and save it.
 4. Begin a guided session with live tracking, the animated ghost and voice guidance.
 5. Pause or stop when necessary; pain and stop conditions are recorded at check-in.
@@ -121,6 +120,8 @@ Owner-scoped security rules protect patient records. Animated movement sequences
 
 ## ⚡ Getting Started
 
+The deployed application is live at **https://defrost-919d0.web.app**. To run it locally or contribute:
+
 **Prerequisites:** Node.js, npm, Git, a camera-enabled browser and a Firebase project with Anonymous Authentication and Cloud Firestore enabled.
 
 ```bash
@@ -164,11 +165,11 @@ The production output is generated in `dist/`. Windows PowerShell users with scr
 
 ## 🧪 Testing & Validation
 
-Verified development milestone — 7 December 2026:
+Verified development milestone — 8 December 2026:
 
 | Verification | Result |
 | --- | --- |
-| Automated regression tests (default offline run) | 604 passed, 49 skipped (opt-in emulator/cloud suites) |
+| Automated regression tests (default offline run) | 636 passed, 50 skipped (opt-in emulator/cloud suites); 1 suite-load failure — `firestore.rules.test.ts` requires the local Firestore emulator, which is not running in the default offline run (environment dependency, not a code defect; the suite passes with the emulator) |
 | Reference-bundle rules + e2e emulator suites | 11 passed (opt-in, with emulators) |
 | Firestore security rules tests | 18 passed (emulator) |
 | Firebase cloud smoke tests | 7 passed (opt-in, team project) |
@@ -183,8 +184,9 @@ These results are a dated engineering milestone, not a live CI badge or evidence
 **Known open issue:** a reference save was reported failing in the team
 production environment on 7 December 2026. The same bundle passes all
 automated rules and end-to-end emulator tests, so the root cause is under
-investigation in the production configuration and is not yet confirmed
-resolved.
+investigation in the production configuration (dev-only diagnostics
+instrumentation is prepared on the `diag/reference-save-failure` branch,
+not yet merged). No fix is confirmed deployed; this remains unresolved.
 
 ### Verification levels
 
@@ -193,7 +195,7 @@ To keep claims honest, we distinguish five levels:
 | Level | Meaning | Examples |
 | --- | --- |
 | Implemented | Code exists, typed, exported | All product features |
-| Automated verification | Unit/rules/emulator tests on synthetic data | 604 passed offline; 49 skipped are opt-in emulator/cloud suites |
+| Automated verification | Unit/rules/emulator tests on synthetic data | 636 passed offline; 50 skipped are opt-in emulator/cloud suites |
 | Confirmed manual verification | Performed on a real camera | Initialisation, tracking, angle readouts, ghost alignment, jitter smoothing (qualitative, 4 Dec 2026) |
 | Experimental | Implemented and unit-tested, deliberately isolated from the patient experience | Repetition counting, body alignment observations, stable peak, 3D pose (see `docs/movement-intelligence.md`) |
 | Deferred physical accuracy validation | Not performed; no accuracy claims made | Goniometer angle comparison, Lite-vs-Full benchmark, smartphone condition matrix |
@@ -235,15 +237,16 @@ DeFrost is a monitoring companion, not a clinically validated medical device or 
 
 ## 🚀 Development Roadmap
 
-| Milestone | Status as of 7 December 2026 |
+| Milestone | Status as of 8 December 2026 |
 | --- | --- |
 | Movement engine, animated ghost and voice guidance | Implemented and integrated; systematic real-camera validation deferred |
 | Firebase backend, security rules, indexes and write recovery | Implemented, tested and merged |
 | Frontend integration (exercise policy, reference gates, save outcomes) | Implemented and merged |
-| Exercise library with demonstration videos | Implemented |
+| Exercise library with demonstration videos and practice-shoulder selection | Implemented and merged |
+| Session, mobile and desktop layout refinements | Implemented |
 | Initial target-user interview | Completed |
 | Integrated patient usability testing | Pending |
-| Final public deployment | Pending |
+| Public deployment | **Live**: https://defrost-919d0.web.app (deployed 7 December 2026, build matching this repository state) |
 
 Deferred future work: physical accuracy validation against goniometer measurements, repetition counting and body alignment observations (implemented at engine level, experimental), and multilingual support.
 
