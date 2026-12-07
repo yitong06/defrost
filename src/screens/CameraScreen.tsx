@@ -790,6 +790,37 @@ export function CameraScreen({
 
         {/* DESKTOP side panel (mobile equivalents live in the sheet). */}
         <div className="hidden w-1/3 flex-col gap-4 lg:flex">
+          {/* Session controls card: desktop mirror of the mobile camera
+              overlay (same condition, handlers and labels). Sticky so it
+              stays reachable on shorter laptop screens. */}
+          {!loading && (
+            <div className="sticky top-4 flex flex-col gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+              <p className="text-base uppercase tracking-wide text-slate-500">
+                Session controls
+              </p>
+              <button
+                type="button"
+                onClick={handleTogglePause}
+                className="min-h-[48px] w-full rounded-xl bg-white px-3 text-base font-semibold text-slate-900 ring-1 ring-slate-300 transition-colors hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                {paused ? 'Resume session' : 'Pause session'}
+              </button>
+              <button
+                type="button"
+                onClick={handleStopSession}
+                className="min-h-[48px] w-full rounded-xl bg-rose-600/90 px-3 text-base font-semibold text-white transition-colors hover:bg-rose-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+              >
+                Stop session
+              </button>
+              <button
+                type="button"
+                onClick={handlePainStop}
+                className="min-h-[48px] w-full rounded-xl bg-amber-600/95 px-3 text-base font-semibold text-white transition-colors hover:bg-amber-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+              >
+                Pain — stop now
+              </button>
+            </div>
+          )}
           {measurementPolicy.displayAngle ? (
             <>
               <Card>
