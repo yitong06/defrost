@@ -30,12 +30,30 @@ import type {
   Landmark,
 } from '../../movement/types';
 
+// OPT-IN: rules tests need the Firestore emulator. Without RULES_EMULATOR=1
+// the suite is skipped (a plain `vitest run` cannot assume the emulator is
+// up — an unreachable emulator must never fail the suite, and the cleanup
+// hook must not crash on an uninitialised environment).
+const OPT_IN = process.env.RULES_EMULATOR === '1';
 const PROJECT_ID = 'defrost-bundle-rules-test';
 
-let testEnv: RulesTestEnvironment;
+let testEnv: RulesTestEnvironment | undefined;
+
+/** The initialised rules test environment, or a clear failure. Used by the
+ * context helpers so TypeScript sees a non-optional value; if beforeAll
+ * failed (emulator unreachable) the error names the cause directly. */
+function env(): RulesTestEnvironment {
+  if (!testEnv) {
+    throw new Error(
+      'Rules test environment not initialised — did beforeAll fail ' +
+        '(Firestore emulator unreachable on 127.0.0.1:8080)?',
+    );
+  }
+  return testEnv;
+}
 
 function owner(uid: string): RulesTestContext {
-  return testEnv.authenticatedContext(uid);
+  return env().authenticatedContext(uid);
 }
 
 function landmark(i: number): Landmark {
@@ -89,24 +107,29 @@ function frontendSequence(uid: string, seed = 0): MovementReferenceSequence {
 const staticPath = (uid: string) => `users/${uid}/reference/current`;
 const seqPath = (uid: string) => `users/${uid}/movementSequence/current`;
 
-beforeAll(async () => {
-  testEnv = await initializeTestEnvironment({
-    projectId: PROJECT_ID,
-    firestore: {
-      rules: readFileSync('firestore.rules', 'utf8'),
-      host: '127.0.0.1',
-      port: 8080,
-    },
+describe.skipIf(!OPT_IN)('reference bundle rules suite (opt-in: RULES_EMULATOR=1)', () => {
+  beforeAll(async () => {
+    testEnv = await initializeTestEnvironment({
+      projectId: PROJECT_ID,
+      firestore: {
+        rules: readFileSync('firestore.rules', 'utf8'),
+        host: '127.0.0.1',
+        port: 8080,
+      },
+    });
+  }, 120_000);
+
+  beforeEach(async () => {
+    if (!testEnv) return;
+    await testEnv.clearFirestore();
   });
-}, 120_000);
 
-beforeEach(async () => {
-  await testEnv.clearFirestore();
-});
-
-afterAll(async () => {
-  await testEnv.cleanup();
-}, 60_000);
+  afterAll(async () => {
+    // Guarded: beforeAll may have failed (emulator unreachable) leaving
+    // testEnv uninitialised — cleanup must not crash over the original error.
+    if (!testEnv) return;
+    await testEnv.cleanup();
+  }, 60_000);
 
 describe('atomic reference bundle batch — rules regression', () => {
   it('full bundle batch (static set + sequence set) commits for a fresh owner', async () => {
@@ -239,5 +262,12 @@ describe('atomic reference bundle batch — rules regression', () => {
       serverCreatedAt: serverTimestamp(),
     });
     await assertFails(batch.commit());
+  });
+});
+});
+
+describe.skipIf(OPT_IN)('reference bundle rules suite — NOT ENABLED', () => {
+  it('is skipped: opt-in required (RULES_EMULATOR=1 + Firestore emulator running)', () => {
+    // Deliberately inert.
   });
 });
