@@ -29,6 +29,7 @@ import {
   gateStaticReference,
   gateAnimatedReference,
 } from './movement/referenceGating';
+import { mirrorStandardSequence } from './movement/shoulderMirroring';
 import type {
   MovementReferenceSequence,
   ReferencePoseRecord,
@@ -135,12 +136,19 @@ function AppShell() {
     ? { kind: 'personal' }
     : activeExercise;
 
-  function handleChooseStandard(exercise: StandardExercise) {
+  function handleChooseStandard(
+    exercise: StandardExercise,
+    shoulderSide: 'left' | 'right',
+  ) {
     setStandardExercise(exercise);
+    // The practice side is the PATIENT's choice, independent of the side
+    // demonstrated in the clip (device-local only, never persisted to
+    // Firestore). The session engine and demo mirroring key off it.
     const choice: ActiveExercise = {
       kind: 'standard',
       exerciseId: exercise.exerciseId,
       name: exercise.name,
+      shoulderSide,
     };
     setActiveExercise(choice);
     writeActiveExerciseChoice(choice);
@@ -185,9 +193,12 @@ function AppShell() {
       };
     }
     if (effectiveExercise?.kind === 'standard' && standardExercise) {
+      // The patient-chosen practice side (falls back to the clip's own
+      // side for persisted choices saved before the side toggle existed).
+      const side = effectiveExercise.shoulderSide ?? standardExercise.shoulderSide;
       return {
         exerciseId: standardExercise.exerciseId,
-        shoulderSide: standardExercise.shoulderSide,
+        shoulderSide: side,
         name: standardExercise.name,
       };
     }
@@ -209,18 +220,29 @@ function AppShell() {
     }
     if (effectiveExercise?.kind === 'standard' && standardExercise) {
       const seq = standardExercise.sequence;
+      // The patient-chosen practice side (clip side for pre-toggle
+      // persisted choices). When it differs from the clip's demonstrated
+      // side, the standard sequence is mirrored IN MEMORY (display-space
+      // x → 1-x, landmark identity untouched) so the ghost arm appears on
+      // the patient's working side. The stored JSON is never modified and
+      // personal references are never mirrored.
+      const practiceSide = effectiveExercise.shoulderSide ?? seq.shoulderSide;
+      const seqForSide =
+        practiceSide === seq.shoulderSide
+          ? seq
+          : mirrorStandardSequence(seq, practiceSide);
       // Validated sequences have >= 20 frames; fall back to the first one
       // defensively anyway.
-      const lastFrame = seq.frames[seq.frames.length - 1] ?? seq.frames[0];
+      const lastFrame = seqForSide.frames[seqForSide.frames.length - 1] ?? seqForSide.frames[0];
       if (!lastFrame) return null;
       // The synthetic standard reference is approval-true and side-matched
       // by construction; exercise-mismatch is impossible (same source).
       return {
         patientId: 'standard',
-        shoulderSide: seq.shoulderSide,
+        shoulderSide: practiceSide,
         landmarks: lastFrame.landmarks,
-        videoWidth: seq.videoWidth,
-        videoHeight: seq.videoHeight,
+        videoWidth: seqForSide.videoWidth,
+        videoHeight: seqForSide.videoHeight,
         referenceAngleDeg: lastFrame.angleDeg,
         // Standard path: baseline is measured at the patient's first real
         // session (the assessment service), so the reference carries none.
@@ -244,11 +266,19 @@ function AppShell() {
     }
     if (effectiveExercise?.kind === 'standard' && standardExercise) {
       const seq = standardExercise.sequence;
-      const gate = gateAnimatedReference(seq, {
+      const practiceSide = effectiveExercise.shoulderSide ?? seq.shoulderSide;
+      // Mirror the standard sequence in memory for the opposite practice
+      // side (display-space flip; the stored asset is untouched). Gated
+      // with the practice side so the ghost stays active for both sides.
+      const seqForSide =
+        practiceSide === seq.shoulderSide
+          ? seq
+          : mirrorStandardSequence(seq, practiceSide);
+      const gate = gateAnimatedReference(seqForSide, {
         exerciseId: standardExercise.exerciseId,
-        shoulderSide: standardExercise.shoulderSide,
+        shoulderSide: practiceSide,
       });
-      return gate.active ? seq : null;
+      return gate.active ? seqForSide : null;
     }
     return null;
   }, [reference, sequence, effectiveExercise, standardExercise]);

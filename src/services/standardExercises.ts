@@ -29,9 +29,20 @@ export interface StandardExercise extends StandardExerciseMeta {
   sequence: MovementReferenceSequence;
 }
 
-/** The patient's exercise source: a standard pick or their own upload. */
+/**
+ * The patient's exercise source: a standard pick or their own upload.
+ * A standard pick carries the patient-chosen practice side (independent of
+ * the side demonstrated in the clip): device-local only, never persisted
+ * to Firestore. Older persisted choices without a side remain valid — the
+ * clip's own side is used then.
+ */
 export type ActiveExercise =
-  | { kind: 'standard'; exerciseId: string; name: string }
+  | {
+      kind: 'standard';
+      exerciseId: string;
+      name: string;
+      shoulderSide?: 'left' | 'right';
+    }
   | { kind: 'personal' };
 
 export const ACTIVE_EXERCISE_STORAGE_KEY = 'defrost-active-exercise';
@@ -138,10 +149,12 @@ export function readActiveExerciseChoice(): ActiveExercise | null {
       typeof (parsed as { exerciseId?: unknown }).exerciseId === 'string' &&
       typeof (parsed as { name?: unknown }).name === 'string'
     ) {
+      const side = (parsed as { shoulderSide?: unknown }).shoulderSide;
       return {
         kind: 'standard',
         exerciseId: (parsed as { exerciseId: string }).exerciseId,
         name: (parsed as { name: string }).name,
+        ...(side === 'left' || side === 'right' ? { shoulderSide: side } : {}),
       };
     }
     return null;

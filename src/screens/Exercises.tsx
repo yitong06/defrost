@@ -9,19 +9,25 @@ import {
   type StandardExerciseMeta,
   type ActiveExercise,
 } from '../services/standardExercises';
+import { shouldMirrorDemoVideo } from './CameraScreen';
 
 /**
  * Standard exercise library (the "pick an exercise to begin" page).
  * One card per registry entry; picking one loads its precomputed ghost
  * sequence locally and makes it the ACTIVE exercise. Works signed-out —
  * sign-in only happens when a session is saved, as everywhere else.
+ *
+ * Each card carries a left/right practice-side toggle: the patient may
+ * practise the movement on either shoulder regardless of the side shown
+ * in the demonstration clip. Choosing the opposite side previews (and
+ * plays) the demo mirrored and flips the ghost in the session.
  */
 interface ExercisesProps {
   /** The patient's current exercise source (standard pick / own video). */
   activeExercise: ActiveExercise | null;
   /** The fully loaded standard exercise (sequence ready), if any. */
   standardExercise: StandardExercise | null;
-  onChooseStandard: (exercise: StandardExercise) => void;
+  onChooseStandard: (exercise: StandardExercise, shoulderSide: 'left' | 'right') => void;
   onUsePersonal: () => void;
   onStartSession: () => void;
 }
@@ -36,6 +42,10 @@ export function Exercises({
   const [entries, setEntries] = useState<StandardExerciseMeta[] | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Per-card practice-side choice, tracked by exerciseId. Defaults to the
+  // side demonstrated in the clip (registry meta).
+  type SideChoice = Record<string, "left" | "right">;
+  const [sides, setSides] = useState<SideChoice>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -61,7 +71,7 @@ export function Exercises({
       );
       return;
     }
-    onChooseStandard(exercise);
+    onChooseStandard(exercise, sides[meta.exerciseId] ?? meta.shoulderSide);
   }
 
   return (
@@ -157,6 +167,8 @@ export function Exercises({
         <div className="mt-4 grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
           {entries.map((meta) => {
             const isSelected = activeStandard?.exerciseId === meta.exerciseId;
+            const side = sides[meta.exerciseId] ?? meta.shoulderSide;
+            const previewMirrored = shouldMirrorDemoVideo(side);
             return (
               <div
                 key={meta.exerciseId}
@@ -165,13 +177,16 @@ export function Exercises({
                 }`}
               >
                 {/* Thumbnail: the clip itself, muted + preload-metadata so
-                    first paint shows a frame without playing audio. */}
+                    first paint shows a frame without playing audio. Mirrored
+                    when the practice side is opposite the clip's side, so the
+                    preview matches the orientation the session will use. */}
                 <video
                   src={meta.videoPath}
                   muted
                   playsInline
                   preload="metadata"
                   className="aspect-video w-full bg-slate-900 object-contain"
+                  style={previewMirrored ? { transform: 'scaleX(-1)' } : undefined}
                 />
                 <div className="flex flex-1 flex-col p-6">
                   <span className="w-fit rounded-full bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600">
@@ -179,6 +194,29 @@ export function Exercises({
                   </span>
                   <h3 className="mt-3 text-2xl font-semibold text-slate-800">{meta.name}</h3>
                   <p className="mt-2 flex-1 text-lg text-slate-600">{meta.description}</p>
+                  {/* Practice-side toggle: independent of the demonstrated
+                      side. The clip (and session ghost) mirror for the
+                      opposite shoulder. */}
+                  <div className="mt-4 flex items-center gap-3" role="group" aria-label={`Practice shoulder for ${meta.name}`}>
+                    <span className="text-base text-slate-600">Practice on:</span>
+                    <div className="flex rounded-xl ring-1 ring-slate-300">
+                      {(['left', 'right'] as const).map((option) => (
+                        <button
+                          key={option}
+                          type="button"
+                          onClick={() => setSides((prev) => ({ ...prev, [meta.exerciseId]: option }))}
+                          aria-pressed={side === option}
+                          className={`min-h-[44px] px-4 text-base font-semibold capitalize focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                            side === option
+                              ? 'bg-sky-700 text-white'
+                              : 'bg-white text-slate-700 hover:bg-slate-100'
+                          } ${option === 'left' ? 'rounded-l-xl' : 'rounded-r-xl'}`}
+                        >
+                          {option} shoulder
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div className="mt-4 flex flex-wrap gap-3">
                     <Button
                       onClick={() => void handleChoose(meta)}
