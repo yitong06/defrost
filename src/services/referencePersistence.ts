@@ -13,6 +13,7 @@
 // reference operations (separate subtree, no code path).
 import { writeBatch, doc, serverTimestamp } from 'firebase/firestore';
 import { db, auth } from './firebase';
+import { logSaveFailure, logSaveAttempt } from './saveDiagnostics';
 import { ensureSignedIn } from './auth';
 import type { ReferencePoseRecord, MovementReferenceSequence, ShoulderSide } from '../movement/types';
 import {
@@ -147,6 +148,15 @@ export async function saveReferenceBundle(bundle: ReferenceBundle): Promise<void
   }
   assertSameUid(uid);
 
+  // Dev-only: the batch's staged operations and payload shapes (counts).
+  logSaveAttempt('batch staged', {
+    mode: bundle.sequence !== null ? 'static+sequence' : 'static+delete-sequence',
+    staticFieldCount: Object.keys(bundle.static).length,
+    staticLandmarkCount: bundle.static.landmarks.length,
+    sequenceFrameCount: bundle.sequence?.frames.length ?? 0,
+    sequenceBytesEstimate: bundle.sequence !== null ? estimateSequenceDocBytes(bundle.sequence) : 0,
+  });
+
   const batch = writeBatch(db);
   batch.set(doc(db, 'users', uid, 'reference', 'current'), {
     ...bundle.static,
@@ -162,7 +172,17 @@ export async function saveReferenceBundle(bundle: ReferenceBundle): Promise<void
     // the SAME batch so no stale animated ghost outlives the reference.
     batch.delete(doc(db, 'users', uid, 'movementSequence', 'current'));
   }
-  await batch.commit();
+  try {
+    await batch.commit();
+  } catch (err) {
+    // Dev-only: the batch rejection with code + sanitised message — a rules
+    // denial surfaces HERE (Firestore returns HTTP 200 then rejects inside
+    // the WebChannel response, so the Network tab shows no error status).
+    logSaveFailure('batch.commit (reference bundle)', err, {
+      mode: bundle.sequence !== null ? 'static+sequence' : 'static+delete-sequence',
+    });
+    throw err;
+  }
   assertSameUid(uid);
 }
 

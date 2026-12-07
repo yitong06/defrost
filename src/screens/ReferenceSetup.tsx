@@ -22,6 +22,7 @@ import { Card } from '../components/Card';
 import { drawSkeleton } from '../movement/skeletonRenderer';
 import { useDataApi } from '../DataApiContext';
 import { AuthError, ensureSignedIn } from '../services/auth';
+import { logSaveFailure, logSaveAttempt } from '../services/saveDiagnostics';
 import type { ActiveExercise } from '../services/standardExercises';
 
 interface ReferenceSetupProps {
@@ -569,6 +570,15 @@ export function ReferenceSetup({
         )
       : null;
     setSaving(true);
+    // Dev-only: which branch is being attempted (static-only vs animated).
+    logSaveAttempt('saveReferenceBundle', {
+      hasSequence: sequence !== null,
+      approved: review.approved === true,
+      frameCount: sequence?.frames.length ?? 0,
+      targetDeg,
+      baselineAngle: record.baselineAngle,
+      staticFields: Object.keys(record).join(','),
+    });
     void dataApi
       .saveReferenceBundle({
         // Static records carry no exerciseId (legacy shape); the abduction
@@ -588,8 +598,18 @@ export function ReferenceSetup({
         setSequenceSaveFailed(false);
         setStep('saved');
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         // Atomic failure: BOTH previous documents preserved server-side.
+        // Dev-only diagnostics expose the ACTUAL failure (code, sanitised
+        // message, payload shape) behind this generic message — see
+        // docs/reference-save-diagnostics.md for the reproduction procedure.
+        logSaveFailure('saveReferenceBundle (ReferenceSetup.handleSave)', err, {
+          exerciseId: 'shoulder-movement',
+          shoulderSide: record.shoulderSide,
+          staticRecord: record,
+          sequence: sequence ?? null,
+          approved: review.approved,
+        });
         // Surface a real failure — the patient retries without losing data.
         setFailureMessage(
           'The reference could not be saved. Please check your internet connection and try again. Your previous reference is unchanged.',
