@@ -82,13 +82,17 @@ const ERROR_MESSAGES: Record<CameraError['code'], string> = {
 export const DEFAULT_DEMO_VIDEO = '/exercises/pendulum-swing.mp4';
 
 /**
- * The anatomical shoulder actually demonstrated in the default clip,
- * verified from the clip's precomputed landmark sequence (the RIGHT
- * wrist/elbow carry the movement). Kept in sync with the clip by
- * convention — mirroring the demo for the opposite side is display-only
- * and never touches landmark identity.
+ * The anatomical shoulder actually demonstrated in the default clip.
+ * Derived from the clip's OWN recorded metadata (the standard sequence at
+ * public/exercises/pendulum-swing-landmarks.json carries
+ * shoulderSide: 'right'), NOT from screen coordinates: analysis of that
+ * sequence shows the RIGHT wrist/elbow carrying the swing (right-wrist
+ * x-spread 0.103 vs left 0.005) while the subject faces the camera.
+ * Kept in sync with the clip by convention — mirroring the demo for the
+ * opposite side is display-only and never touches landmark identity.
+ * The registry test asserts this constant matches the shipped asset.
  */
-const DEFAULT_DEMO_SHOULDER_SIDE = 'right';
+const DEFAULT_DEMO_SHOULDER_SIDE = 'right' as const;
 
 /**
  * Whether the standard demonstration clip must be horizontally mirrored
@@ -98,6 +102,19 @@ const DEFAULT_DEMO_SHOULDER_SIDE = 'right';
  */
 export function shouldMirrorDemoVideo(sessionSide: 'left' | 'right'): boolean {
   return sessionSide !== DEFAULT_DEMO_SHOULDER_SIDE;
+}
+
+/**
+ * The demo player shows either the caller-supplied clip (standard
+ * exercise asset) or the registry's default clip. Mirroring is a decision
+ * about the STANDARD asset only: a caller-supplied personal reference
+ * video is NEVER mirrored here (it is the patient's own recording of
+ * their own shoulder — a flip would misrepresent it). The mirrored flag
+ * therefore applies only when the player is showing the known standard
+ * clip path.
+ */
+export function isStandardDemoClip(src: string): boolean {
+  return src === DEFAULT_DEMO_VIDEO;
 }
 
 function formatAngle(value: number | null): string {
@@ -617,11 +634,14 @@ export function CameraScreen({
   const demoSrc = demoVideoUrl ?? DEFAULT_DEMO_VIDEO;
   // Mirror the standard demo clip when the session works the shoulder
   // OPPOSITE to the one demonstrated in the recording, so the moving arm
-  // appears on the patient's working side. Display-only CSS flip: the
-  // ghost overlay anchors to the patient's live torso and is unaffected,
-  // and personal reference videos are never mirrored here (they are shown
-  // unmirrored via referenceVideoUrl, outside DemoVideoPlayer).
-  const demoMirrored = shouldMirrorDemoVideo(exercise.shoulderSide);
+  // appears on the patient's working side. Display-only CSS flip, applied
+  // ONLY to the known standard clip: the ghost overlay anchors to the
+  // patient's live torso and is unaffected, and personal reference videos
+  // are never mirrored (they are shown via referenceVideoUrl, outside
+  // DemoVideoPlayer; a caller-supplied non-standard demoVideoUrl is also
+  // left unmirrored — the flip decision is tied to the standard asset's
+  // recorded shoulderSide, which a personal clip does not share).
+  const demoMirrored = isStandardDemoClip(demoSrc) && shouldMirrorDemoVideo(exercise.shoulderSide);
 
   // Status line shown on the camera overlay + desktop status card.
   const statusText = freezeWarning
