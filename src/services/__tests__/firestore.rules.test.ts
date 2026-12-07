@@ -95,8 +95,21 @@ afterAll(async () => {
   await testEnv.cleanup();
 });
 
+/** The initialised rules test environment, or a clear failure. Used by the
+ * context helpers so TypeScript sees a non-optional value; if beforeAll
+ * failed (emulator unreachable) the error names the cause directly. */
+function env(): RulesTestEnvironment {
+  if (!testEnv) {
+    throw new Error(
+      'Rules test environment not initialised — did beforeAll fail ' +
+        '(Firestore emulator unreachable on 127.0.0.1:8080)?',
+    );
+  }
+  return testEnv;
+}
+
 function owner(uid: string): RulesTestContext {
-  return testEnv.authenticatedContext(uid);
+  return env().authenticatedContext(uid);
 }
 
 describe('movementSequence rules — owner access', () => {
@@ -118,7 +131,7 @@ describe('movementSequence rules — owner access', () => {
 
 describe('movementSequence rules — denial', () => {
   it('unauthenticated users cannot read, write or delete', async () => {
-    const db = testEnv.unauthenticatedContext().firestore();
+    const db = env().unauthenticatedContext().firestore();
     await assertFails(db.doc(sequencePath('uid-a')).get());
     await assertFails(db.doc(sequencePath('uid-a')).set(withSentinel(validSequenceDoc('uid-a'))));
     await assertFails(db.doc(sequencePath('uid-a')).delete());

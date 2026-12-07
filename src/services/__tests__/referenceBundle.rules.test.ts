@@ -39,8 +39,21 @@ const PROJECT_ID = 'defrost-bundle-rules-test';
 
 let testEnv: RulesTestEnvironment | undefined;
 
+/** The initialised rules test environment, or a clear failure. Used by the
+ * context helpers so TypeScript sees a non-optional value; if beforeAll
+ * failed (emulator unreachable) the error names the cause directly. */
+function env(): RulesTestEnvironment {
+  if (!testEnv) {
+    throw new Error(
+      'Rules test environment not initialised — did beforeAll fail ' +
+        '(Firestore emulator unreachable on 127.0.0.1:8080)?',
+    );
+  }
+  return testEnv;
+}
+
 function owner(uid: string): RulesTestContext {
-  return testEnv.authenticatedContext(uid);
+  return env().authenticatedContext(uid);
 }
 
 function landmark(i: number): Landmark {
