@@ -52,6 +52,12 @@ The movement engine and backend support recording, previewing, patient-reported 
 
 Baseline, current measured angle and professionally prescribed target are kept separate. Patients should never force themselves to match the ghost's timing or range.
 
+**Current limitations of reference switching and mirroring:**
+
+- **Switching between a standard exercise and a personal reference is manual.** Choosing a standard exercise on the Exercises page sets it as the active reference; uploading a personal video replaces it (the personal reference always takes precedence). There is no one-tap toggle to flip between the two mid-journey — the patient re-selects via the Exercises page or My reference.
+- **Personal reference video mirroring is a manual, display-only preference.** The patient toggles it at reference review (persisted per device); the saved landmarks, measurements and ghost data are never altered. Standard-exercise mirroring, by contrast, is automatic based on the chosen practice shoulder.
+- The personal animated reference currently supports the shoulder-abduction movement (`shoulder-movement`); other movement types are future work.
+
 ### Guided Rehabilitation Experience
 
 The integrated session experience brings together:
@@ -120,7 +126,7 @@ Owner-scoped security rules protect patient records. Animated movement sequences
 
 ## ⚡ Getting Started
 
-The deployed application is live at **https://defrost-919d0.web.app**. To run it locally or contribute:
+The deployed application is live at **https://defrost-919d0.web.app** (current build, includes all features described below). To run it locally or contribute:
 
 **Prerequisites:** Node.js, npm, Git, a camera-enabled browser and a Firebase project with Anonymous Authentication and Cloud Firestore enabled.
 
@@ -181,12 +187,15 @@ Cloud smoke testing verified storage, retrieval, replacement and deletion of ani
 
 These results are a dated engineering milestone, not a live CI badge or evidence of clinical effectiveness. Real-camera usability testing is limited to qualitative verification so far; systematic physical validation (goniometer accuracy comparison, repetition-count accuracy, smartphone conditions) is deferred future work. Development dependency audit findings remain outstanding.
 
-**Known open issue:** a reference save was reported failing in the team
-production environment on 7 December 2026. The same bundle passes all
-automated rules and end-to-end emulator tests, so the root cause is under
-investigation in the production configuration (dev-only diagnostics
-instrumentation is prepared on the `diag/reference-save-failure` branch,
-not yet merged). No fix is confirmed deployed; this remains unresolved.
+**Resolved issue:** a reference save was reported failing in the team
+production environment on 7 December 2026. Dev-only diagnostics
+(`diag/reference-save-failure`) identified the root cause on 8 December:
+the document-size estimator used Node's `Buffer.byteLength`, which does not
+exist in browsers ("Buffer is not defined"), crashing every reference save
+before any Firestore call. The fix replaces it with the browser-standard
+`TextEncoder` (PR #22, merged); the live deployment contains the fix, and
+reference saving works end to end. No Firestore rules, validation or
+persistence behaviour changed.
 
 ### Verification levels
 
@@ -234,6 +243,7 @@ DeFrost is a monitoring companion, not a clinically validated medical device or 
 - Raw camera footage is not uploaded or stored.
 - Movement landmarks and rehabilitation records are sensitive personal data; real-user testing requires informed consent.
 - Anonymous authentication is browser-dependent and does not guarantee account recovery after local browser data is cleared.
+- Hackathon-terms compliance (including section 16.2 on participant data) has not been formally assessed or confirmed by the organisers; the safeguards above are the team's implementation, not an organiser endorsement.
 
 ## 🚀 Development Roadmap
 
